@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, override
 
+import voluptuous as vol
 from homeassistant.components import conversation
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.core import HomeAssistant
@@ -81,6 +82,7 @@ from .schema import (
     build_tool_map,
     compile_llm_tools,
 )
+from .success_speech import success_speech
 from .tool_contract import check_tool_call, tools_by_name
 from .transcript import (
     build_correction_messages,
@@ -249,7 +251,7 @@ class _Turn:
         validated: list[tuple[ToolCall, dict[str, Any]]],
         tool_map: dict[str, llm.Tool],
         span: Any,
-    ) -> tuple[bool, str | None, str | None]:
+    ) -> tuple[bool, str | None, str | None, list[dict[str, Any]]]:
         from .ducking import async_wait_for_restores
 
         await async_wait_for_restores(self.chat_log.hass)
@@ -269,8 +271,10 @@ class _Turn:
         ha_error: str | None = None
         ha_error_text: str | None = None
         resolved_target: str | None = None
+        results: list[dict[str, Any]] = []
         async for result in self.chat_log.async_add_assistant_content(content):
             data = tool_result_data(result)
+            results.append(data)
             if tool_result_failed(result):
                 batch_failed = True
                 if ha_error is None:
@@ -284,11 +288,18 @@ class _Turn:
                 resolved_target = first_target(data)
         if resolved_target is not None:
             span.metadata["target"] = resolved_target
-        return batch_failed, ha_error, ha_error_text
+        return batch_failed, ha_error, ha_error_text, results
 
 
 def _is_voice_turn(user_input: conversation.ConversationInput) -> bool:
     return bool(getattr(user_input, "satellite_id", None) or user_input.device_id)
+
+
+def _executed_args(tool: llm.Tool, args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return dict(tool.parameters(args))
+    except vol.Invalid:
+        return args
 
 
 def _resolve_held_option(held: _Held, text: str) -> GroundingEntity | None:
@@ -655,7 +666,7 @@ class SaySoConversationEntity(
             action_span = trace.open(
                 Stage.HA_ACTION, **action_metadata(validated, tool_map)
             )
-            batch_failed, ha_error, ha_error_text = await turn.execute(
+            batch_failed, ha_error, ha_error_text, results = await turn.execute(
                 validated, tool_map, action_span
             )
             apply_action_summary(trace, action_span.metadata)
@@ -679,6 +690,19 @@ class SaySoConversationEntity(
             tools_executed = True
 
             suppress_grounding = False
+            if (
+                len(validated) == 1
+                and results
+                and _is_voice_turn(turn.user_input)
+            ):
+                single_call, single_args = validated[0]
+                spoken = success_speech(
+                    single_call.name,
+                    _executed_args(tool_map[single_call.name], single_args),
+                    results[0],
+                )
+                if spoken is not None:
+                    return turn.text(spoken)
             if len(validated) == 1 and _is_action_tool(tool_map[validated[0][0].name]):
                 return turn.text("Done.")
 
