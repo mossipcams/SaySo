@@ -8,14 +8,22 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import voluptuous as vol
 from homeassistant.components import conversation
+from homeassistant.components.light import ColorMode, LightEntity
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.helpers import llm
+from homeassistant.helpers import intent, llm
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    setup_test_component_platform,
+)
 
 from custom_components.sayso.client import ToolCall
 from custom_components.sayso.const import ERROR_NO_TIMERS
-from custom_components.sayso.conversation import SaySoConversationEntity, _Turn
+from custom_components.sayso.conversation import (
+    SaySoConversationEntity,
+    _code_spoken_reply,
+    _Turn,
+)
 from custom_components.sayso.success_speech import success_speech
 from custom_components.sayso.tracing import TraceContext
 
@@ -148,17 +156,35 @@ def test_timer_status_name_that_is_only_timer_is_unnamed() -> None:
     assert speech == "5 minutes left."
 
 
-def test_timer_status_paused_timer_returns_none() -> None:
+def test_timer_status_paused_named_single_timer_says_paused() -> None:
     paused = {"name": "Pizza timer", "total_seconds_left": 300, "is_active": False}
-    assert success_speech("HassTimerStatus", {}, _timers(paused)) is None
+    speech = success_speech("HassTimerStatus", {}, _timers(paused))
+    assert speech == "The Pizza timer is paused with 5 minutes left."
+
+
+def test_timer_status_paused_unnamed_single_timer_says_paused() -> None:
+    paused = {"name": "", "total_seconds_left": 300, "is_active": False}
+    speech = success_speech("HassTimerStatus", {}, _timers(paused))
+    assert speech == "The timer is paused with 5 minutes left."
+
+
+def test_timer_status_several_timers_with_one_paused() -> None:
+    paused = {"name": "", "total_seconds_left": 120, "is_active": False}
+    speech = success_speech(
+        "HassTimerStatus",
+        {},
+        _timers(_timer(365, "Pizza timer"), paused),
+    )
+    assert speech == (
+        "You have 2 timers. The Pizza timer has 6 minutes and 5 seconds left. "
+        "A timer is paused with 2 minutes left."
+    )
 
 
 @pytest.mark.parametrize(
     "data",
     [
         {},
-        _timers(),
-        _timers(_timer(300), _timer(120)),
         _data(),
         {"speech_slots": {"timers": "bad"}},
         _timers({"name": "", "total_seconds_left": "300"}),
@@ -168,6 +194,41 @@ def test_timer_status_paused_timer_returns_none() -> None:
 )
 def test_timer_status_without_one_usable_timer_returns_none(data: dict) -> None:
     assert success_speech("HassTimerStatus", {}, data) is None
+
+
+def test_timer_status_no_timers_says_none_running() -> None:
+    assert success_speech("HassTimerStatus", {}, _timers()) == (
+        "You have no timers running."
+    )
+
+
+def test_timer_status_missed_name_says_not_found() -> None:
+    speech = success_speech("HassTimerStatus", {"name": "pizza timer"}, _timers())
+    assert speech == "I couldn't find a pizza timer."
+
+
+def test_timer_status_missed_area_says_not_found() -> None:
+    speech = success_speech("HassTimerStatus", {"area": "kitchen"}, _timers())
+    assert speech == "I couldn't find a timer in the kitchen."
+
+
+def test_timer_status_several_timers_lists_each() -> None:
+    speech = success_speech(
+        "HassTimerStatus",
+        {},
+        _timers(_timer(365, "Pizza timer"), _timer(60)),
+    )
+    assert speech == (
+        "You have 2 timers. The Pizza timer has 6 minutes and 5 seconds left. "
+        "A timer has 1 minute left."
+    )
+
+
+def test_timer_status_several_unnamed_timers() -> None:
+    speech = success_speech("HassTimerStatus", {}, _timers(_timer(300), _timer(120)))
+    assert speech == (
+        "You have 2 timers. A timer has 5 minutes left. A timer has 2 minutes left."
+    )
 
 
 def test_climate_set_temperature_integral_value() -> None:
@@ -361,6 +422,36 @@ class _NewShapeContent:
         self.result = _NewToolResult(data=data, error=error)
 
 
+class _InfoStub(llm.Tool):
+    def __init__(self, name: str, parameters: vol.Schema) -> None:
+        self.name = name
+        self.description = name
+        self.parameters = parameters
+
+    async def async_call(
+        self,
+        hass: HomeAssistant,
+        tool_input: llm.ToolInput,
+        llm_context: llm.LLMContext,
+    ) -> dict[str, Any]:
+        return {}
+
+
+class _ScriptStub(llm.ActionTool):
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.description = name
+        self.parameters = vol.Schema({})
+
+    async def async_call(
+        self,
+        hass: HomeAssistant,
+        tool_input: llm.ToolInput,
+        llm_context: llm.LLMContext,
+    ) -> dict[str, Any]:
+        return {}
+
+
 class _IntentStub(llm.IntentTool):
     def __init__(self, name: str, parameters: vol.Schema) -> None:
         self.name = name
@@ -402,6 +493,8 @@ TOOLS = [
         vol.Schema({vol.Optional("brightness"): vol.Coerce(int)}),
     ),
     _IntentStub("HassTurnOn", vol.Schema({vol.Optional("name"): str})),
+    _InfoStub("GetLiveContext", vol.Schema({})),
+    _ScriptStub("script__run"),
 ]
 
 
@@ -470,7 +563,7 @@ async def test_non_voice_start_timer_stays_done(hass: HomeAssistant) -> None:
         [_NewShapeContent(_data())],
         voice=False,
     )
-    assert speech == "Done."
+    assert speech == "Pizza timer set for 15 minutes."
     complete.assert_not_awaited()
 
 
@@ -485,16 +578,18 @@ async def test_voice_single_timer_status_skips_follow_up(hass: HomeAssistant) ->
     complete.assert_not_awaited()
 
 
-async def test_voice_multi_timer_status_keeps_follow_up(hass: HomeAssistant) -> None:
+async def test_voice_multi_timer_status_skips_follow_up(hass: HomeAssistant) -> None:
     speech, complete = await _run(
         hass,
         [ToolCall(id="call", name="HassTimerStatus", arguments={})],
         [_NewShapeContent(_timers(_timer(365, "Pizza timer"), _timer(60)))],
         voice=True,
-        follow_up="You have two timers.",
     )
-    assert speech == "You have two timers."
-    complete.assert_awaited_once()
+    assert speech == (
+        "You have 2 timers. The Pizza timer has 6 minutes and 5 seconds left. "
+        "A timer has 1 minute left."
+    )
+    complete.assert_not_awaited()
 
 
 async def test_voice_timer_failure_keeps_error_speech(hass: HomeAssistant) -> None:
@@ -512,7 +607,7 @@ async def test_voice_timer_failure_keeps_error_speech(hass: HomeAssistant) -> No
     complete.assert_not_awaited()
 
 
-async def test_voice_multi_call_batch_keeps_follow_up(hass: HomeAssistant) -> None:
+async def test_voice_multi_call_batch_skips_follow_up(hass: HomeAssistant) -> None:
     speech, complete = await _run(
         hass,
         [
@@ -521,10 +616,9 @@ async def test_voice_multi_call_batch_keeps_follow_up(hass: HomeAssistant) -> No
         ],
         [_NewShapeContent(_data()), _NewShapeContent(_data())],
         voice=True,
-        follow_up="Both timers are set.",
     )
-    assert speech == "Both timers are set."
-    complete.assert_awaited_once()
+    assert speech == "Done."
+    complete.assert_not_awaited()
 
 
 async def test_voice_climate_success_speaks_temperature(hass: HomeAssistant) -> None:
@@ -651,3 +745,184 @@ async def test_voice_string_temperature_speaks_templated_reply(
     )
     assert speech == "Set to 72."
     complete.assert_not_awaited()
+
+
+async def test_text_turn_on_stays_done(hass: HomeAssistant) -> None:
+    speech, complete = await _run(
+        hass,
+        [ToolCall(id="call", name="HassTurnOn", arguments={"name": "Test Lamp"})],
+        [_NewShapeContent(_data([TARGET]))],
+        voice=False,
+    )
+    assert speech == "Done."
+    complete.assert_not_awaited()
+
+
+async def test_text_multi_call_batch_stays_done(hass: HomeAssistant) -> None:
+    speech, complete = await _run(
+        hass,
+        [
+            ToolCall(id="a", name="HassTurnOn", arguments={"name": "Test Lamp"}),
+            ToolCall(id="b", name="HassTurnOn", arguments={"name": "Test Lamp"}),
+        ],
+        [_NewShapeContent(_data([TARGET])), _NewShapeContent(_data([TARGET]))],
+        voice=False,
+    )
+    assert speech == "Done."
+    complete.assert_not_awaited()
+
+
+async def test_info_tool_keeps_follow_up(hass: HomeAssistant) -> None:
+    speech, complete = await _run(
+        hass,
+        [ToolCall(id="call", name="GetLiveContext", arguments={})],
+        [_NewShapeContent({"result": "Kitchen light is on."})],
+        voice=True,
+        follow_up="The kitchen light is on.",
+    )
+    assert speech == "The kitchen light is on."
+    complete.assert_awaited_once()
+
+
+async def test_mixed_batch_with_info_tool_keeps_follow_up(hass: HomeAssistant) -> None:
+    speech, complete = await _run(
+        hass,
+        [
+            ToolCall(id="a", name="HassTurnOn", arguments={"name": "Test Lamp"}),
+            ToolCall(id="b", name="GetLiveContext", arguments={}),
+        ],
+        [_NewShapeContent(_data([TARGET])), _NewShapeContent({"result": "on"})],
+        voice=True,
+        follow_up="The lamp is on.",
+    )
+    assert speech == "The lamp is on."
+    complete.assert_awaited_once()
+
+
+async def test_multi_call_timer_status_keeps_follow_up(hass: HomeAssistant) -> None:
+    speech, complete = await _run(
+        hass,
+        [
+            ToolCall(id="a", name="HassStartTimer", arguments={"minutes": 1}),
+            ToolCall(id="b", name="HassTimerStatus", arguments={}),
+        ],
+        [
+            _NewShapeContent(_data()),
+            _NewShapeContent(_timers(_timer(60))),
+        ],
+        voice=True,
+        follow_up="One timer is running.",
+    )
+    assert speech == "One timer is running."
+    complete.assert_awaited_once()
+
+
+async def test_script_payload_keeps_follow_up(hass: HomeAssistant) -> None:
+    speech, complete = await _run(
+        hass,
+        [ToolCall(id="call", name="script__run", arguments={})],
+        [_NewShapeContent({"success": True, "result": {"temperature": 70}})],
+        voice=True,
+        follow_up="It is 70 degrees.",
+    )
+    assert speech == "It is 70 degrees."
+    complete.assert_awaited_once()
+
+
+async def test_empty_script_result_stays_done(hass: HomeAssistant) -> None:
+    speech, complete = await _run(
+        hass,
+        [ToolCall(id="call", name="script__run", arguments={})],
+        [_NewShapeContent({"success": True, "result": {}})],
+        voice=True,
+    )
+    assert speech == "Done."
+    complete.assert_not_awaited()
+
+
+async def test_intent_speech_payload_keeps_follow_up(hass: HomeAssistant) -> None:
+    speech, complete = await _run(
+        hass,
+        [ToolCall(id="call", name="HassTurnOn", arguments={"name": "Test Lamp"})],
+        [
+            _NewShapeContent(
+                {
+                    "speech": {"plain": {"speech": "Lamp is on."}},
+                    "data": {"success": [TARGET], "failed": []},
+                }
+            )
+        ],
+        voice=True,
+        follow_up="Lamp is on, as configured.",
+    )
+    assert speech == "Lamp is on, as configured."
+    complete.assert_awaited_once()
+
+
+class _TestLamp(LightEntity):
+
+    _attr_name = "Test Lamp"
+    _attr_unique_id = "test_lamp"
+    _attr_supported_color_modes = {ColorMode.ONOFF}
+    _attr_color_mode = ColorMode.ONOFF
+
+    def __init__(self) -> None:
+        self._is_on = False
+
+    @property
+    def is_on(self) -> bool:
+        return self._is_on
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self._is_on = True
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self._is_on = False
+        self.async_write_ha_state()
+
+
+@pytest.fixture
+async def real_lamp(hass: HomeAssistant) -> None:
+    setup_test_component_platform(hass, "light", [_TestLamp()])
+    assert await async_setup_component(hass, "light", {"light": {"platform": "test"}})
+    assert await async_setup_component(hass, "intent", {})
+    await hass.async_block_till_done()
+
+
+def _real_intent_tool(hass: HomeAssistant, intent_type: str) -> llm.IntentTool:
+    handler = next(
+        handler
+        for handler in intent.async_get(hass)
+        if handler.intent_type == intent_type
+    )
+    return llm.IntentTool(intent_type, handler)
+
+
+async def _run_real_intent(
+    hass: HomeAssistant, intent_type: str, args: dict[str, Any]
+) -> dict[str, Any]:
+    tool = _real_intent_tool(hass, intent_type)
+    return await tool.async_call(
+        hass,
+        llm.ToolInput(tool_name=intent_type, tool_args=args),
+        llm.LLMContext(
+            platform="sayso",
+            context=Context(),
+            language="en",
+            assistant="conversation",
+            device_id=None,
+        ),
+    )
+
+
+async def test_real_ha_turn_on_has_no_speech_and_routes_done(
+    hass: HomeAssistant, real_lamp: None
+) -> None:
+    args = {"name": "Test Lamp"}
+    data = await _run_real_intent(hass, "HassTurnOn", args)
+    assert hass.states.get("light.test_lamp").state == "on"
+    assert not data.get("speech", {}).get("plain", {}).get("speech")
+    call = ToolCall(id="call", name="HassTurnOn", arguments=args)
+    tool = _real_intent_tool(hass, "HassTurnOn")
+    assert _code_spoken_reply([(call, args)], {"HassTurnOn": tool}, [data]) == "Done."
