@@ -82,7 +82,7 @@ from .schema import (
     build_tool_map,
     compile_llm_tools,
 )
-from .success_speech import success_speech
+from .success_speech import TIMER_STATUS, success_speech
 from .tool_contract import check_tool_call, tools_by_name
 from .transcript import (
     build_correction_messages,
@@ -690,21 +690,9 @@ class SaySoConversationEntity(
             tools_executed = True
 
             suppress_grounding = False
-            if (
-                len(validated) == 1
-                and results
-                and _is_voice_turn(turn.user_input)
-            ):
-                single_call, single_args = validated[0]
-                spoken = success_speech(
-                    single_call.name,
-                    _executed_args(tool_map[single_call.name], single_args),
-                    results[0],
-                )
-                if spoken is not None:
-                    return turn.text(spoken)
-            if len(validated) == 1 and _is_action_tool(tool_map[validated[0][0].name]):
-                return turn.text("Done.")
+            reply = _code_spoken_reply(validated, tool_map, results)
+            if reply is not None:
+                return turn.text(reply)
 
             phase = BoundaryPhase.FOLLOW_UP
             try:
@@ -876,6 +864,51 @@ def _is_action_tool(tool: llm.Tool) -> bool:
     return isinstance(source, (llm.ActionTool, llm.IntentTool)) and not _is_query_tool(
         source
     )
+
+
+def _is_code_spoken(name: str, tool: llm.Tool) -> bool:
+    return _is_action_tool(tool) or _tool_suffix(name) == TIMER_STATUS
+
+
+def _tool_suffix(name: str) -> str:
+    return name.rsplit("__", 1)[-1]
+
+
+def _carries_payload(data: dict[str, Any]) -> bool:
+    if data.get("result"):
+        return True
+    speech = data.get("speech")
+    plain = speech.get("plain") if isinstance(speech, dict) else None
+    text = plain.get("speech") if isinstance(plain, dict) else None
+    return isinstance(text, str) and bool(text)
+
+
+def _code_spoken_reply(
+    validated: list[tuple[ToolCall, dict[str, Any]]],
+    tool_map: dict[str, llm.Tool],
+    results: list[dict[str, Any]],
+) -> str | None:
+    if not results:
+        return None
+    if not all(
+        _is_code_spoken(call.name, tool_map[call.name]) for call, _ in validated
+    ):
+        return None
+    if any(_carries_payload(data) for data in results):
+        return None
+    if len(validated) > 1:
+        if any(_tool_suffix(call.name) == TIMER_STATUS for call, _ in validated):
+            return None
+        return "Done."
+    call, args = validated[0]
+    spoken = success_speech(
+        call.name, _executed_args(tool_map[call.name], args), results[0]
+    )
+    if spoken is not None:
+        return spoken
+    if _tool_suffix(call.name) == TIMER_STATUS:
+        return None
+    return "Done."
 
 
 def _error_result(

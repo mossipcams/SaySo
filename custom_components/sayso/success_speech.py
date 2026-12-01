@@ -20,7 +20,7 @@ def success_speech(
     if suffix == START_TIMER:
         return _start_timer(args)
     if suffix == TIMER_STATUS:
-        return _timer_status(data)
+        return _timer_status(args, data)
     if suffix == SET_TEMPERATURE:
         return _set_temperature(args, data)
     if suffix == SET_VOLUME:
@@ -47,13 +47,33 @@ def _start_timer(args: Mapping[str, Any]) -> str | None:
     return f"Timer set for {duration}."
 
 
-def _timer_status(data: Mapping[str, Any]) -> str | None:
+def _timer_status(args: Mapping[str, Any], data: Mapping[str, Any]) -> str | None:
     slots = data.get("speech_slots")
     timers = slots.get("timers") if isinstance(slots, Mapping) else None
-    if not isinstance(timers, list) or len(timers) != 1:
+    if not isinstance(timers, list):
         return None
-    timer = timers[0]
-    if not isinstance(timer, Mapping) or timer.get("is_active") is False:
+    if not timers:
+        return _no_timers(args)
+    if len(timers) == 1:
+        return _timer_sentence(timers[0], single=True)
+    lines = [_timer_sentence(timer, single=False) for timer in timers]
+    if any(line is None for line in lines):
+        return None
+    return f"You have {len(timers)} timers. " + " ".join(lines)
+
+
+def _no_timers(args: Mapping[str, Any]) -> str:
+    name = _timer_name(args.get("name"))
+    if name:
+        return f"I couldn't find a {name} timer."
+    area = args.get("area")
+    if isinstance(area, str) and area.strip():
+        return f"I couldn't find a timer in the {area.strip()}."
+    return "You have no timers running."
+
+
+def _timer_sentence(timer: Any, *, single: bool) -> str | None:
+    if not isinstance(timer, Mapping):
         return None
     total = timer.get("total_seconds_left")
     if not _is_int(total):
@@ -62,9 +82,21 @@ def _timer_status(data: Mapping[str, Any]) -> str | None:
     if remaining is None:
         return None
     name = _timer_name(timer.get("name"))
+    if timer.get("is_active") is False:
+        return _paused_sentence(name, remaining, single=single)
     if name:
         return f"The {name} timer has {remaining} left."
-    return f"{remaining} left."
+    if single:
+        return f"{remaining} left."
+    return f"A timer has {remaining} left."
+
+
+def _paused_sentence(name: str, remaining: str, *, single: bool) -> str:
+    if name:
+        return f"The {name} timer is paused with {remaining} left."
+    if single:
+        return f"The timer is paused with {remaining} left."
+    return f"A timer is paused with {remaining} left."
 
 
 def _set_temperature(args: Mapping[str, Any], data: Mapping[str, Any]) -> str | None:

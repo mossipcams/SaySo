@@ -662,9 +662,9 @@ def _assert_batch_transcript(
                     arguments={"name": "Living Room"},
                 ),
             ],
-            ChatCompletionResult(content="Both calls done.", tool_calls=[]),
+            None,
             True,
-            True,
+            False,
             id="multiple_success",
         ),
         pytest.param(
@@ -734,6 +734,15 @@ async def test_batched_tool_calls_transcript_and_follow_up(
     if follow_up is not None:
         side_effect.append(follow_up)
 
+    real_result = conversation.async_get_result_from_chat_log
+
+    def _capture_text(
+        user_input: conversation.ConversationInput,
+        chat_log: conversation.ChatLog,
+    ) -> conversation.ConversationResult:
+        captured_chat_logs.append(list(chat_log.content))
+        return real_result(user_input, chat_log)
+
     expected_call_ids = [tool_call.id for tool_call in tool_calls]
     expected_errors = {
         "call_fail": True,
@@ -750,6 +759,9 @@ async def test_batched_tool_calls_transcript_and_follow_up(
     ) as mock_chat, patch(
         "custom_components.sayso.conversation._error_result",
         side_effect=_capture_error,
+    ), patch(
+        "custom_components.sayso.conversation.conversation.async_get_result_from_chat_log",
+        side_effect=_capture_text,
     ):
         result = await _converse(hass, entry, "Run the batched tool calls")
 
@@ -772,7 +784,7 @@ async def test_batched_tool_calls_transcript_and_follow_up(
 
     if expect_success:
         assert result.response.response_type == intent.IntentResponseType.ACTION_DONE
-        assert _speech(result) == follow_up.content
+        assert _speech(result) == "Done."
     else:
         assert result.response.response_type == intent.IntentResponseType.ERROR
         assert _speech(result) == ("Sorry, I didn't understand that." if len(tool_calls) == 1 else ERROR_ACTION_FAILED)
@@ -803,10 +815,6 @@ async def test_multi_tool_follow_up_inference_payload(
         new=AsyncMock(
             side_effect=[
                 ChatCompletionResult(content=None, tool_calls=tool_calls),
-                ChatCompletionResult(
-                    content="Both lights are off.",
-                    tool_calls=[],
-                ),
             ]
         ),
     ) as mock_chat:
@@ -816,15 +824,9 @@ async def test_multi_tool_follow_up_inference_payload(
             "Turn off the kitchen lights and the porch light.",
         )
 
-    assert mock_chat.await_count == 2
-    follow_up_messages = mock_chat.await_args_list[1].args[0]
-    _assert_batch_transcript(
-        follow_up_messages,
-        expected_call_ids=["call_lights", "call_porch"],
-        expected_errors={"call_lights": False, "call_porch": False},
-    )
+    assert mock_chat.await_count == 1
     assert result.response.response_type == intent.IntentResponseType.ACTION_DONE
-    assert _speech(result) == "Both lights are off."
+    assert _speech(result) == "Done."
 
 
 _ORIGINAL_PROVIDE_LLM_DATA = conversation.ChatLog.async_provide_llm_data
@@ -1183,19 +1185,15 @@ async def test_sequential_tool_calls_succeed(
                         ),
                     ],
                 ),
-                ChatCompletionResult(
-                    content="The living room light is off.",
-                    tool_calls=[],
-                ),
             ]
         ),
     ) as mock_chat:
         result = await _converse(hass, entry, "Toggle the living room light")
 
-    assert mock_chat.await_count == 2
+    assert mock_chat.await_count == 1
     assert hass.states.get("light.living_room").state == "off"
     assert result.response.response_type == intent.IntentResponseType.ACTION_DONE
-    assert _speech(result) == "The living room light is off."
+    assert _speech(result) == "Done."
 
 
 async def test_model_turn_compiled_schema_and_fingerprint(
@@ -1231,6 +1229,11 @@ async def test_model_turn_compiled_schema_and_fingerprint(
                             id="call_2",
                             name="HassTurnOff",
                             arguments={"name": "Living Room"},
+                        ),
+                        ToolCall(
+                            id="call_info",
+                            name="GetLiveContext",
+                            arguments={},
                         ),
                     ],
                 ),
@@ -1291,6 +1294,11 @@ async def test_tool_follow_up_reuses_compiled_schema_without_reconversion(
                             name="HassTurnOff",
                             arguments={"name": "Living Room"},
                         ),
+                        ToolCall(
+                            id="call_info",
+                            name="GetLiveContext",
+                            arguments={},
+                        ),
                     ],
                 ),
                 ChatCompletionResult(
@@ -1342,6 +1350,11 @@ async def test_max_tool_iterations_fails_closed(
                             id="call_2",
                             name="HassTurnOff",
                             arguments={"name": "Living Room"},
+                        ),
+                        ToolCall(
+                            id="call_info",
+                            name="GetLiveContext",
+                            arguments={},
                         ),
                     ],
                 ),
@@ -1826,6 +1839,11 @@ async def test_follow_up_timeout_never_retries_after_tool_execution(
                             name="HassTurnOn",
                             arguments={"name": "Living Room"},
                         ),
+                        ToolCall(
+                            id="call_info",
+                            name="GetLiveContext",
+                            arguments={},
+                        ),
                     ],
                 ),
                 SaySoTimeoutError("llama.cpp request timed out"),
@@ -1874,6 +1892,11 @@ async def test_invalid_follow_up_after_tool_execution_never_retries(
                             id="call_2",
                             name="HassTurnOn",
                             arguments={"name": "Living Room"},
+                        ),
+                        ToolCall(
+                            id="call_info",
+                            name="GetLiveContext",
+                            arguments={},
                         ),
                     ],
                 ),
