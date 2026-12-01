@@ -293,15 +293,15 @@ dependencies = [
 
 [[package]]
 name = "livekit-wakeword"
-version = "2.1.2"
+version = "2.1.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "onnxruntime" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/63/8b/d160961b3e2beec11d1fa85428940e42a8b6a4a8fce0c5838dff52a33dfa/livekit_wakeword-2.1.2.tar.gz", hash = "sha256:8c6022e1d585285dd13ba8a473a3d7ded48aba511caeb5a0ecb3960578413020", size = 56997, upload-time = "2026-11-11T17:10:23.594Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/98/09/e35f9b8d6e07a1221fa9633e6e923b3004076be42a59a19f7af123f833fb/livekit_wakeword-2.1.4.tar.gz", hash = "sha256:ca62adfd0a1dc76f95f8f63aaf214b0b039ef6d63a63e48ca84161efd7a8f6df", size = 58428, upload-time = "2026-12-01T08:20:40.663Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c5/34/31704323309b31e322305a4c620ffd100e236f302d92c56154aa756e8b6b/livekit_wakeword-2.1.2-py3-none-any.whl", hash = "sha256:4af701c032dd439f9b5c847c534f7d67fe61bc18cda8daab2efa7586709d82e5", size = 66841, upload-time = "2026-11-11T17:10:22.067Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/71/ca05fde656f3be893d42732a2e4d72fe2d073996ecc754b09e4d7bb8349d/livekit_wakeword-2.1.4-py3-none-any.whl", hash = "sha256:02eeeab882d60c87210f770b44f4c51845e93635b6f6e400e63eec95a979c50b", size = 68322, upload-time = "2026-12-01T08:20:39.379Z" },
 ]
 
 [[package]]
@@ -592,7 +592,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "linux-voice-assistant", git = "https://github.com/OHF-Voice/linux-voice-assistant.git?tag=v1.1.18" },
-    { name = "livekit-wakeword", specifier = "==2.1.2" },
+    { name = "livekit-wakeword", specifier = "==2.1.4" },
     { name = "numpy", specifier = ">=2,<3" },
     { name = "onnxruntime", specifier = "==1.32.0" },
     { name = "python-mpv", specifier = ">=1,<2" },
