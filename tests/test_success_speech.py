@@ -148,6 +148,11 @@ def test_timer_status_name_that_is_only_timer_is_unnamed() -> None:
     assert speech == "5 minutes left."
 
 
+def test_timer_status_paused_timer_returns_none() -> None:
+    paused = {"name": "Pizza timer", "total_seconds_left": 300, "is_active": False}
+    assert success_speech("HassTimerStatus", {}, _timers(paused)) is None
+
+
 @pytest.mark.parametrize(
     "data",
     [
@@ -181,6 +186,28 @@ def test_climate_set_temperature_keeps_one_decimal() -> None:
         _data([TARGET]),
     )
     assert speech == "Set to 72.5."
+
+
+@pytest.mark.parametrize(
+    ("temperature", "expected"),
+    [
+        (72.04, "Set to 72."),
+        (72.0, "Set to 72."),
+        (72.06, "Set to 72.1."),
+        (72.5, "Set to 72.5."),
+        (21.96, "Set to 22."),
+        (21.95, "Set to 21.9."),
+    ],
+)
+def test_climate_set_temperature_rounds_to_one_decimal(
+    temperature: float, expected: str
+) -> None:
+    speech = success_speech(
+        "HassClimateSetTemperature",
+        {"temperature": temperature},
+        _data([TARGET]),
+    )
+    assert speech == expected
 
 
 def test_climate_set_temperature_without_success_returns_none() -> None:
@@ -352,9 +379,9 @@ class _IntentStub(llm.IntentTool):
 TIMER_PARAMETERS = vol.Schema(
     {
         vol.Optional("name"): str,
-        vol.Optional("hours"): int,
-        vol.Optional("minutes"): int,
-        vol.Optional("seconds"): int,
+        vol.Optional("hours"): vol.Coerce(int),
+        vol.Optional("minutes"): vol.Coerce(int),
+        vol.Optional("seconds"): vol.Coerce(int),
         vol.Optional("conversation_command"): str,
     }
 )
@@ -365,6 +392,14 @@ TOOLS = [
     _IntentStub(
         "HassClimateSetTemperature",
         vol.Schema({vol.Required("temperature"): vol.Coerce(float)}),
+    ),
+    _IntentStub(
+        "HassSetVolume",
+        vol.Schema({vol.Required("volume_level"): vol.Coerce(int)}),
+    ),
+    _IntentStub(
+        "HassLightSet",
+        vol.Schema({vol.Optional("brightness"): vol.Coerce(int)}),
     ),
     _IntentStub("HassTurnOn", vol.Schema({vol.Optional("name"): str})),
 ]
@@ -536,4 +571,83 @@ async def test_voice_turn_on_stays_done(hass: HomeAssistant) -> None:
         voice=True,
     )
     assert speech == "Done."
+    complete.assert_not_awaited()
+
+
+async def test_voice_string_timer_args_speak_templated_reply(
+    hass: HomeAssistant,
+) -> None:
+    speech, complete = await _run(
+        hass,
+        [
+            ToolCall(
+                id="call",
+                name="HassStartTimer",
+                arguments={
+                    "name": "Pizza timer",
+                    "hours": "0",
+                    "minutes": "15",
+                    "seconds": "0",
+                },
+            )
+        ],
+        [_NewShapeContent(_data())],
+        voice=True,
+    )
+    assert speech == "Pizza timer set for 15 minutes."
+    complete.assert_not_awaited()
+
+
+async def test_voice_string_volume_speaks_templated_reply(hass: HomeAssistant) -> None:
+    speech, complete = await _run(
+        hass,
+        [
+            ToolCall(
+                id="call",
+                name="HassSetVolume",
+                arguments={"volume_level": "30"},
+            )
+        ],
+        [_NewShapeContent(_data([TARGET]))],
+        voice=True,
+    )
+    assert speech == "Volume at 30."
+    complete.assert_not_awaited()
+
+
+async def test_voice_float_brightness_speaks_templated_reply(
+    hass: HomeAssistant,
+) -> None:
+    speech, complete = await _run(
+        hass,
+        [
+            ToolCall(
+                id="call",
+                name="HassLightSet",
+                arguments={"brightness": 40.0},
+            )
+        ],
+        [_NewShapeContent(_data([TARGET]))],
+        voice=True,
+    )
+    assert speech == "Brightness at 40 percent."
+    complete.assert_not_awaited()
+
+
+async def test_voice_string_temperature_speaks_templated_reply(
+    hass: HomeAssistant,
+) -> None:
+    speech, complete = await _run(
+        hass,
+        [
+            ToolCall(
+                id="call",
+                name="HassClimateSetTemperature",
+                arguments={"temperature": "72"},
+            )
+        ],
+        [_NewShapeContent(_data([TARGET]))],
+        voice=True,
+    )
+    assert speech == "Set to 72."
     complete.assert_not_awaited()

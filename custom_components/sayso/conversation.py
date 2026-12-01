@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, override
 
+import voluptuous as vol
 from homeassistant.components import conversation
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.core import HomeAssistant
@@ -292,6 +293,13 @@ class _Turn:
 
 def _is_voice_turn(user_input: conversation.ConversationInput) -> bool:
     return bool(getattr(user_input, "satellite_id", None) or user_input.device_id)
+
+
+def _executed_args(tool: llm.Tool, args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return dict(tool.parameters(args))
+    except vol.Invalid:
+        return args
 
 
 def _resolve_held_option(held: _Held, text: str) -> GroundingEntity | None:
@@ -687,8 +695,11 @@ class SaySoConversationEntity(
                 and results
                 and _is_voice_turn(turn.user_input)
             ):
+                single_call, single_args = validated[0]
                 spoken = success_speech(
-                    validated[0][0].name, validated[0][1], results[0]
+                    single_call.name,
+                    _executed_args(tool_map[single_call.name], single_args),
+                    results[0],
                 )
                 if spoken is not None:
                     return turn.text(spoken)

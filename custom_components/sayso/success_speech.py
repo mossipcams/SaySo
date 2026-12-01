@@ -53,7 +53,7 @@ def _timer_status(data: Mapping[str, Any]) -> str | None:
     if not isinstance(timers, list) or len(timers) != 1:
         return None
     timer = timers[0]
-    if not isinstance(timer, Mapping):
+    if not isinstance(timer, Mapping) or timer.get("is_active") is False:
         return None
     total = timer.get("total_seconds_left")
     if not _is_int(total):
@@ -150,9 +150,10 @@ def _component(value: Any) -> int | None:
 
 
 def _temperature(value: float) -> str:
-    if float(value).is_integer():
-        return str(int(value))
-    return f"{value:.1f}"
+    rounded = round(float(value), 1)
+    if rounded.is_integer():
+        return str(int(rounded))
+    return f"{rounded:.1f}"
 
 
 def _capitalise(value: str) -> str:
