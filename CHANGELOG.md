@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.22.0](https://github.com/mossipcams/SaySo/compare/1.21.0...1.22.0) (2026-12-01)
+
+
+### Features
+
+* **conversation:** speak code replies after every successful action batch ([0fe589d](https://github.com/mossipcams/SaySo/commit/0fe589d5bcf739081874512e22e210b451020b0b))
+* **conversation:** speak deterministic success replies on voice turns ([d3e6cb5](https://github.com/mossipcams/SaySo/commit/d3e6cb595d50e4d117928e7814330646936e4835))
+
+
+### Bug Fixes
+
+* **conversation:** coerce success reply args and skip paused timers ([758898e](https://github.com/mossipcams/SaySo/commit/758898e612058f308a0a0f5346450d6d4e8a24e3))
+* **deps:** update all non-major dependencies ([7e0742e](https://github.com/mossipcams/SaySo/commit/7e0742e0db464480aafbd40d4e55cc0dce0fe5f7))
+
 ## [1.21.0](https://github.com/mossipcams/SaySo/compare/1.20.4...1.21.0) (2026-11-20)
 
 
