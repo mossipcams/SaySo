@@ -454,7 +454,22 @@ def _rate(numerator: int, denominator: int) -> float:
     return round(numerator / denominator, 4) if denominator else 0.0
 
 
-def summarize(results: list[CaseResult]) -> dict[str, Any]:
+def summarize(
+    results: list[CaseResult], raw_results: list[CaseResult] | None = None
+) -> dict[str, Any]:
+    summary = summarize_base(results)
+    if raw_results is not None:
+        raw_total = len(raw_results)
+        summary["raw_passed"] = sum(r.passed for r in raw_results)
+        summary["raw_total"] = raw_total
+        summary["raw_overall_pass_rate"] = _rate(
+            sum(r.passed for r in raw_results), raw_total
+        )
+        summary["raw"] = summarize_base(raw_results)
+    return summary
+
+
+def summarize_base(results: list[CaseResult]) -> dict[str, Any]:
     by_category: dict[str, list[CaseResult]] = defaultdict(list)
     for result in results:
         by_category[result.category].append(result)
