@@ -26,9 +26,13 @@ from evals.outcomes import (
     CaseResult,
     Expectation,
     ResponseType,
+    Turn,
     read_completion,
 )
 from evals.scorer import check_gates, score, summarize
+from custom_components.sayso.completion import ToolCall
+from custom_components.sayso.grounding import GroundingEntity, GroundingHome
+from custom_components.sayso.name_resolver import ask_speech, resolve_names
 from sayso_contract import area_context as _area_context
 from sayso_contract import tool_schema
 
@@ -321,7 +325,72 @@ def fingerprint_inputs(cases: list[Case]) -> str:
     return digest.hexdigest()
 
 
-def evaluate(cases: list[Case], adapter: ModelAdapter) -> list[CaseResult]:
+def grounding_home_for_home(home: dict[str, Any]) -> GroundingHome:
+    entities = tuple(
+        GroundingEntity(
+            entity_id=entity.get("entity_id") or f"{entity['domain']}.{index}",
+            name=entity["name"],
+            aliases=tuple(entity.get("aliases") or ()),
+            domain=entity["domain"],
+            area=entity.get("area"),
+            device_id=None,
+        )
+        for index, entity in enumerate(
+            [*home.get("entities", []), *(home.get("context_entities") or [])]
+        )
+        if entity.get("domain") not in OVERVIEW_EXCLUDED_DOMAINS
+    )
+    areas = {area: tuple(aliases) for area, aliases in home_areas(home).items()}
+    return GroundingHome(
+        entities=entities,
+        areas=areas,
+        satellite_area=home.get("satellite_area"),
+        satellite_device_id=None,
+    )
+
+
+def _resolved_turn(
+    turn: Turn, utterance: str, home: dict[str, Any]
+) -> Turn:
+    if turn.parse_error is not None or turn.violations:
+        return turn
+    validated = [
+        (
+            ToolCall(
+                id=f"call-{index}",
+                name=call["name"],
+                arguments=dict(call["arguments"]),
+            ),
+            dict(call["arguments"]),
+        )
+        for index, call in enumerate(turn.calls)
+    ]
+    if not validated or not any(
+        isinstance(args.get("name"), str) for _, args in validated
+    ):
+        return turn
+    resolved = resolve_names(validated, utterance, grounding_home_for_home(home))
+    ask_index = next((i for i, rc in enumerate(resolved) if rc.ask is not None), None)
+    if ask_index is not None:
+        owners = resolved[ask_index].ask or ()
+        speech = ask_speech(owners)
+        return Turn(raw=turn.raw, text=speech, calls=[], parse_error=None, violations=[])
+    return Turn(
+        raw=turn.raw,
+        text=turn.text,
+        calls=[
+            {"name": rc.call.name, "arguments": rc.args} for rc in resolved
+        ],
+        parse_error=turn.parse_error,
+        violations=turn.violations,
+    )
+
+
+def evaluate(
+    cases: list[Case],
+    adapter: ModelAdapter,
+    raw_results: list[CaseResult] | None = None,
+) -> list[CaseResult]:
     results: list[CaseResult] = []
     for case in cases:
         rendered = render_case(case)
@@ -339,9 +408,18 @@ def evaluate(cases: list[Case], adapter: ModelAdapter) -> list[CaseResult]:
             raw = {"transport_error": str(err)}
             transport_error = str(err)
         turn = read_completion(raw, rendered["tools"], rendered["exposed_domains"])
-        result = score(
-            case.id, rendered["expectation"], turn, home=load_home(case.household)
+        home = load_home(case.household)
+        raw_result = score(
+            case.id, rendered["expectation"], turn, home=home
         )
+        resolved_turn = _resolved_turn(turn, case.utterance, home)
+        result = (
+            raw_result
+            if resolved_turn is turn
+            else score(case.id, rendered["expectation"], resolved_turn, home=home)
+        )
+        if raw_results is not None:
+            raw_results.append(raw_result)
         if transport_error:
             result.flags.append("transport_error")
         results.append(result)
@@ -366,12 +444,13 @@ def write_run(
     results: list[CaseResult],
     adapter: ModelAdapter,
     suite: str | None,
+    raw_results: list[CaseResult] | None = None,
     extra_metadata: dict[str, Any] | None = None,
 ) -> Path:
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:8]
     dest = RESULTS_DIR / run_id
     dest.mkdir(parents=True, exist_ok=True)
-    summary = summarize(results)
+    summary = summarize(results, raw_results=raw_results)
     gates = load_gates(suite) if suite else None
     failures = check_gates(summary, gates, expected_count=len(cases)) if gates else []
     metadata = {
@@ -413,9 +492,23 @@ def write_run(
             handle.write(json.dumps(result.as_dict(), ensure_ascii=False) + "\n")
     raw_dir = dest / "raw"
     raw_dir.mkdir()
+    raw_by_case = {result.case_id: result for result in (raw_results or [])}
     for result in results:
         (raw_dir / f"{result.case_id}.json").write_text(
             json.dumps(result.turn.raw, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        raw_result = raw_by_case.get(result.case_id)
+        (raw_dir / f"{result.case_id}.calls.json").write_text(
+            json.dumps(
+                {
+                    "raw": raw_result.turn.calls if raw_result is not None else result.turn.calls,
+                    "resolved": result.turn.calls,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n",
             encoding="utf-8",
         )
     return dest

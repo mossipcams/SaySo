@@ -58,6 +58,7 @@ from .exceptions import (
 )
 from .history import model_history
 from .grounding import (
+    Clarification,
     GroundingEntity,
     GroundingHome,
     clarify,
@@ -66,6 +67,7 @@ from .grounding import (
     support,
     tokens,
 )
+from .name_resolver import ask_speech, resolve_names
 from .routing import (
     build_routing_catalog,
     build_routing_preferences,
@@ -649,6 +651,44 @@ class SaySoConversationEntity(
                         }
                     normalized.append((call, new_args))
                 validated = normalized
+                resolved = resolve_names(validated, turn.user_input.text, home)
+                ask_index = None
+                rename_records = []
+                for i, rc in enumerate(resolved):
+                    if rc.new_name is not None:
+                        rename_records.append(
+                            {
+                                "tool": rc.call.name,
+                                "old_name": rc.old_name,
+                                "new_name": rc.new_name,
+                                "phrase": rc.phrase,
+                                "tier": rc.tier,
+                            }
+                        )
+                    if rc.ask is not None and ask_index is None:
+                        ask_index = i
+                if rename_records:
+                    parse_span.metadata["name_resolver"] = rename_records
+                if ask_index is not None:
+                    i = ask_index
+                    owners = resolved[i].ask or ()
+                    speech = ask_speech(owners)
+                    clar = Clarification(
+                        speech=speech,
+                        options=owners,
+                    )
+                    validated = [(rc.call, rc.args) for rc in resolved]
+                    parse_span.metadata["clarify"] = clar.speech
+                    trace.close(parse_span, success=False)
+                    if clar.options:
+                        self._held[chat_log.conversation_id] = _Held(
+                            [c for c, _ in validated],
+                            i,
+                            clar.options,
+                            time.monotonic() + HELD_CALL_TTL,
+                        )
+                    return turn.text(clar.speech)
+                validated = [(rc.call, rc.args) for rc in resolved]
                 for i, (call, args) in enumerate(validated):
                     if not is_grounded(call.name, args, turn.user_input.text, home):
                         clar = clarify(call.name, args, turn.user_input.text, home)

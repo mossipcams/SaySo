@@ -60,12 +60,17 @@ def main(argv: list[str] | None = None) -> int:
         timeout=args.timeout,
         api_key=os.environ.get("LLAMA_API_KEY", ""),
     )
-    results = evaluate(cases, adapter)
-    dest = write_run(cases=cases, results=results, adapter=adapter, suite=args.suite)
-    summary = summarize(results)
+    raw_results: list = []
+    results = evaluate(cases, adapter, raw_results=raw_results)
+    dest = write_run(
+        cases=cases, results=results, adapter=adapter, suite=args.suite, raw_results=raw_results
+    )
+    summary = summarize(results, raw_results=raw_results)
     gates = load_gates(args.suite) if args.suite else None
     failures = check_gates(summary, gates, expected_count=len(cases)) if gates else []
     print(f"{summary['passed']}/{summary['total']} passed -> {dest}")
+    if summary.get("raw_passed") is not None:
+        print(f"  raw: {summary['raw_passed']}/{summary['raw_total']} passed")
     for failure in failures:
         print(f"  gate: {failure}")
     return 0 if not failures else 1
