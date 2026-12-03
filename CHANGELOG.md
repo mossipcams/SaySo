@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.22.1](https://github.com/mossipcams/SaySo/compare/1.22.0...1.22.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **ducking:** drop MediaPlayerState.STANDBY removed in HA 2026.12 ([d250021](https://github.com/mossipcams/SaySo/commit/d250021e72e8679bda6d429c42ac6ffe455e32fe))
+
 ## [1.22.0](https://github.com/mossipcams/SaySo/compare/1.21.0...1.22.0) (2026-12-01)
 
 
