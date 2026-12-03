@@ -3,7 +3,7 @@
   "home_assistant_llm_api_identifier": "assist",
   "home_assistant_version": "2026.8.3",
   "sayso_source_commit": "b28a94e5a8af0e7e1429f34fb7d6508e1738c2a8",
-  "schema_fingerprint": "sha256:61bdafb650a1a1c54ea66ea44fdb6e30cfa89e67e832b3e1193807df34f31423",
+  "schema_fingerprint": "sha256:34924ebe8bb675a9b23c64155fcaeb1c19457ffc8599619657bab64167f8d60a",
   "tool_catalog_by_device_type": {
     "query": [
       {
@@ -1071,6 +1071,63 @@
         },
         "type": "function"
       }
+    ],
+    "cover": [
+      {
+        "function": {
+          "description": "Sets the position of a device or entity",
+          "name": "HassSetPosition",
+          "parameters": {
+            "properties": {
+              "area": {
+                "type": "string"
+              },
+              "device_class": {
+                "items": {
+                  "enum": [
+                    "awning",
+                    "blind",
+                    "curtain",
+                    "damper",
+                    "door",
+                    "garage",
+                    "gate",
+                    "shade",
+                    "shutter",
+                    "window",
+                    "water",
+                    "gas"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "domain": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "floor": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "position": {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "position"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "function"
+      }
     ]
   },
   "tools": [
@@ -1722,6 +1779,61 @@
             }
           },
           "required": [],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "Sets the position of a device or entity",
+        "name": "HassSetPosition",
+        "parameters": {
+          "properties": {
+            "area": {
+              "type": "string"
+            },
+            "device_class": {
+              "items": {
+                "enum": [
+                  "awning",
+                  "blind",
+                  "curtain",
+                  "damper",
+                  "door",
+                  "garage",
+                  "gate",
+                  "shade",
+                  "shutter",
+                  "window",
+                  "water",
+                  "gas"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "domain": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "floor": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "position": {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "position"
+          ],
           "type": "object"
         }
       },
