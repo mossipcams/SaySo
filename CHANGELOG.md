@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.23.0](https://github.com/mossipcams/SaySo/compare/1.22.1...1.23.0) (2026-12-03)
+
+
+### Features
+
+* **grounding:** resolve entity names deterministically after the model ([3f8d4b3](https://github.com/mossipcams/SaySo/commit/3f8d4b3ab9d0c13622266b9fcb70a5258fc7d133))
+* **schema:** add HassSetPosition to v2 training tool schema ([bc56439](https://github.com/mossipcams/SaySo/commit/bc56439747d26bdb8943bb693fc3b46044f10f14))
+
 ## [1.22.1](https://github.com/mossipcams/SaySo/compare/1.22.0...1.22.1) (2026-12-03)
 
 
