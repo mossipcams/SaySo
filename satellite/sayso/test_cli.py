@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import json
+import os
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -279,3 +280,12 @@ def test_processed_copy_applies_gain_and_resamples_to_16k(tmp_path: Path) -> Non
         out = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2")
     assert out.size == 1600 - (_FILTER_HALF_TAPS * 16000 // 44100)
     assert int(np.max(out)) > 1000
+
+
+def test_wrapper_is_executable_and_runs_install_venv() -> None:
+    wrapper = Path(__file__).resolve().parents[1] / "bin" / "sayso-satellite"
+    assert os.access(wrapper, os.X_OK)
+    text = wrapper.read_text(encoding="utf-8")
+    assert "/.venv/bin/python" in text
+    assert 'PYTHONPATH="$root' in text
+    assert "/opt/sayso-satellite" not in text
