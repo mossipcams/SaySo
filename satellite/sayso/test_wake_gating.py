@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
@@ -77,6 +78,31 @@ def test_mic_opens_immediately_when_player_is_idle(monkeypatch) -> None:
     satellite._start_audio_streaming.assert_called_once_with("SaySo")
 
 
+def test_idle_playback_with_gate_opens_immediately_without_timer(
+    monkeypatch,
+) -> None:
+    provider = MagicMock(available=True)
+    provider.predict_window.return_value = None
+    hook = SaySoExternalWakeHook(provider)
+    protocol = _install(monkeypatch, hook, gate_ms=200.0)
+
+    timers: list[tuple[float, object]] = []
+
+    class _Timer:
+        def __init__(self, interval, fn):
+            timers.append((interval, fn))
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr("satellite.sayso.events.threading.Timer", _Timer)
+    satellite = _satellite()
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="SaySo"))
+
+    assert timers == []
+    satellite._start_audio_streaming.assert_called_once_with("SaySo")
+
+
 def test_mic_waits_for_in_flight_playback_done_callback(monkeypatch) -> None:
     provider = MagicMock(available=True)
     provider.predict_window.return_value = None
@@ -111,13 +137,51 @@ def test_settle_delay_runs_before_streaming_starts(monkeypatch) -> None:
             pass
 
     monkeypatch.setattr("satellite.sayso.events.threading.Timer", _Timer)
-
     satellite = _satellite()
+    satellite.state.tts_player._sayso_last_playback_end = time.monotonic() - 0.15
     protocol.wakeup(satellite, SimpleNamespace(wake_word="SaySo"))
 
     satellite._start_audio_streaming.assert_not_called()
-    assert timers and timers[0][0] == pytest.approx(0.2)
+    assert timers and 0.0 < timers[0][0] < 0.1
     timers[0][1]()
+    satellite._start_audio_streaming.assert_called_once_with("SaySo")
+
+
+def test_active_playback_at_wake_waits_full_gate_after_done(monkeypatch) -> None:
+    provider = MagicMock(available=True)
+    provider.predict_window.return_value = None
+    hook = SaySoExternalWakeHook(provider)
+    protocol = _install(monkeypatch, hook, gate_ms=200.0)
+
+    timers: list[tuple[float, object]] = []
+
+    class _Timer:
+        def __init__(self, interval, fn):
+            timers.append((interval, fn))
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr("satellite.sayso.events.threading.Timer", _Timer)
+    player = SimpleNamespace(play=Mock(), stop=Mock())
+    satellite = _satellite(state=SimpleNamespace(muted=False, tts_player=player))
+    in_flight_done: list[bool] = []
+    player._done_callback = lambda: in_flight_done.append(True)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="SaySo"))
+    satellite._start_audio_streaming.assert_not_called()
+    assert in_flight_done == []
+    gates = [t for t in timers if t[0] < 5.0]
+    assert gates == []
+
+    player._done_callback()
+    assert in_flight_done == [True]
+    satellite._start_audio_streaming.assert_not_called()
+    gates = [t for t in timers if t[0] < 5.0]
+    assert len(gates) == 1
+    assert gates[0][0] == pytest.approx(0.2, abs=0.01)
+
+    gates[0][1]()
     satellite._start_audio_streaming.assert_called_once_with("SaySo")
 
 

@@ -19,17 +19,31 @@ _capture_counter = itertools.count()
 _DUPLICATE_WAKE_UP_CODE = "duplicate_wake_up_detected"
 
 
+def _mark_playback_end(
+    player: Any, done_callback: Callable[[], None] | None
+) -> Callable[[], None] | None:
+    if done_callback is None:
+        return None
+
+    def finished() -> None:
+        player._sayso_last_playback_end = time.monotonic()
+        done_callback()
+
+    return finished
+
+
 def _chain_chime_play(player: Any, path: str, done_callback: Callable[[], None] | None) -> None:
+    mark = _mark_playback_end(player, done_callback)
     existing = getattr(player, "_done_callback", None)
     if existing is not None:
 
         def chained() -> None:
             existing()
-            player.play(str(path), done_callback=done_callback)
+            player.play(str(path), done_callback=mark)
 
         player._done_callback = chained
         return
-    player.play(str(path), done_callback=done_callback)
+    player.play(str(path), done_callback=mark)
 
 
 PLAYBACK_HANDOFF_TIMEOUT_S = 5.0
@@ -51,6 +65,7 @@ def _defer_until_playback_idle(
 
     def _chained() -> None:
         existing()
+        player._sayso_last_playback_end = time.monotonic()
         action()
 
     player._done_callback = _chained
@@ -263,21 +278,35 @@ def install_voice_handlers(
                 if result.underflow:
                     self._sayso_capture_underflow = True
 
-        def _after_settle() -> None:
-            if aec_gate_ms > 0:
-                threading.Timer(aec_gate_ms / 1000.0, _open_microphone).start()
-            else:
-                _open_microphone()
-
         player = getattr(self.state, "tts_player", None)
-        if player is None:
-            _after_settle()
-        else:
+
+        def _after_settle() -> None:
+            if aec_gate_ms <= 0:
+                _open_microphone()
+                return
+            ended_at = (
+                getattr(player, "_sayso_last_playback_end", None)
+                if player is not None
+                else None
+            )
+            remaining = (
+                aec_gate_ms / 1000.0 - (time.monotonic() - ended_at)
+                if ended_at is not None
+                else 0.0
+            )
+            if remaining <= 0:
+                _open_microphone()
+                return
+            threading.Timer(remaining, _open_microphone).start()
+
+        if player is not None and getattr(player, "_done_callback", None):
             _defer_until_playback_idle(
                 player,
                 _after_settle,
                 lambda: _abandon("playback done callback never fired"),
             )
+        else:
+            _after_settle()
 
     def _fail_turn(self: Any, stage: str, error: str, capture_reason: str) -> None:
         _cancel_vad_warmup(self)
@@ -325,6 +354,9 @@ def install_voice_handlers(
             _fail_turn(self, "pipeline", "pipeline_error", "pipeline_error")
 
     def _tts_finished(self, *args: Any, **kwargs: Any) -> None:
+        player = getattr(self.state, "tts_player", None)
+        if player is not None:
+            player._sayso_last_playback_end = time.monotonic()
         _cancel_vad_warmup(self)
         original_tts_finished(self, *args, **kwargs)
         trace.playback_completed()
