@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Optional
 
-from .buffer import PrerollFlush, WakeAudioBuffer
+from .buffer import PrerollFlush, WakeAudioBuffer, WakeSpanAudio
 from .capture import WakeCaptureRing
 from .detection import Detection
 from .livekit import HOP_SAMPLES, SAMPLE_RATE, WINDOW_SAMPLES
@@ -27,6 +27,7 @@ def wake_ring_capacity(preroll_ms: int) -> int:
 
 
 DEFAULT_WAKE_SKIP_MS = 120
+WAKE_SPAN_MS = 1200
 
 
 class _WakePhrase:
@@ -146,6 +147,17 @@ class SaySoExternalWakeHook:
             satellite.handle_audio(result.pcm, None)
         self._detection_index = None
         return result
+
+    def take_wake_audio(self) -> WakeSpanAudio:
+        detection_index = self._detection_index
+        if detection_index is None:
+            detection_index = self._ring.end_index
+        span_start = detection_index - WAKE_SPAN_MS * SAMPLE_RATE // 1000
+        underflow = self._ring.origin <= span_start < self._ring.available_span()[0]
+        span = self._ring.read(span_start, detection_index)
+        command = self._ring.flush_from(detection_index)
+        span_ms = len(span) * 1000 // (2 * SAMPLE_RATE)
+        return WakeSpanAudio(span, command, span_ms, underflow)
 
     def feed_pcm(self, state: Any, pcm_s16le: bytes) -> None:
         if state is not None and self._get_satellite is None:

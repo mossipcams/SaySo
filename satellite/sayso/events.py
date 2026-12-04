@@ -53,6 +53,9 @@ PLAYBACK_HANDOFF_TIMEOUT_S = 5.0
 STT_VAD_WARMUP_MS = 1200
 STT_VAD_PRIMER_BYTES = 16_000 * 2 * STT_VAD_WARMUP_MS // 1000
 
+WAKE_WORD_AUDIO_FEATURE = 1 << 7
+WAKE_WORD_AUDIO_SUBSCRIPTION = 1 << 3
+
 
 def _defer_until_playback_idle(
     player: Any,
@@ -108,6 +111,21 @@ def _with_unity_audio_settings(msgs: Any) -> list[Any]:
     return msgs
 
 
+def _with_wake_word_audio_bytes(self: Any, msgs: list[Any]) -> list[Any]:
+    pending = getattr(self, "_sayso_wake_audio_bytes", None)
+    if pending is None:
+        return msgs
+    from aioesphomeapi.api_pb2 import VoiceAssistantRequest
+
+    for msg in msgs:
+        if isinstance(msg, VoiceAssistantRequest) and msg.start:
+            msg.wake_word_audio_bytes = pending
+            msg.wake_word_id = msg.wake_word_phrase.lower().replace(" ", "_")
+            self._sayso_wake_audio_bytes = None
+            break
+    return msgs
+
+
 def install_voice_handlers(
     protocol: Type[Any],
     sounds: SoundsCfg,
@@ -144,7 +162,7 @@ def install_voice_handlers(
     def _run_id() -> str:
         return f"cmd-{int(time.monotonic() * 1000)}-{next(_capture_counter)}"
 
-    def _start_capture(self: Any, phrase: str) -> None:
+    def _start_capture(self: Any, phrase: str, wake_audio_ms: int = 0) -> None:
         wake_capture_id = getattr(self, "_sayso_wake_capture_id", None)
         if wake_miner is not None and wake_capture_id:
             wake_miner.publish_wake_outcome(
@@ -157,7 +175,9 @@ def install_voice_handlers(
             return
         run_id = _run_id()
         self._sayso_capture_id = run_id
-        stt_capture.begin_command(run_id, wake_capture_id=wake_capture_id)
+        stt_capture.begin_command(
+            run_id, wake_capture_id=wake_capture_id, wake_audio_ms=wake_audio_ms
+        )
 
     def _finish_capture(
         self: Any, *, transcript: str, failed_reason: str | None = None
@@ -260,7 +280,29 @@ def install_voice_handlers(
                 return
             if not _claim():
                 return
-            _start_capture(self, wake_word_phrase)
+            wake_audio = (
+                wake_hook.take_wake_audio()
+                if wake_hook is not None and getattr(self, "_sayso_wake_audio", False)
+                else None
+            )
+            _start_capture(
+                self,
+                wake_word_phrase,
+                wake_audio_ms=wake_audio.span_ms if wake_audio is not None else 0,
+            )
+            if wake_audio is not None:
+                self._sayso_wake_audio_bytes = len(wake_audio.span)
+                self._start_audio_streaming(wake_word_phrase)
+                self._sayso_run_requested = True
+                if not self._pipeline_active:
+                    return
+                for chunk in (wake_audio.span, wake_audio.command):
+                    if chunk:
+                        self.handle_audio(chunk, None)
+                if wake_audio.underflow:
+                    self._sayso_capture_underflow = True
+                wake_hook.discard_detection()
+                return
             self._start_audio_streaming(wake_word_phrase)
             self._sayso_run_requested = True
             if wake_hook is not None:
@@ -423,6 +465,28 @@ def install_voice_handlers(
             stt_capture.tap(audio_chunk)
         original_handle_audio(self, audio_chunk, audio_chunk_2)
 
+    original_init: Callable[..., None] = protocol.__init__
+
+    def __init__(self: Any, *args: Any, **kwargs: Any) -> None:
+        original_init(self, *args, **kwargs)
+        self.supported_features = (
+            getattr(self, "supported_features", 0) | WAKE_WORD_AUDIO_FEATURE
+        )
+
+    original_handle_message = getattr(protocol, "handle_message", None)
+
+    def handle_message(self: Any, msg: Any) -> Any:
+        from aioesphomeapi.api_pb2 import SubscribeVoiceAssistantRequest
+
+        if isinstance(msg, SubscribeVoiceAssistantRequest):
+            self._sayso_wake_audio = bool(
+                msg.subscribe and msg.flags & WAKE_WORD_AUDIO_SUBSCRIPTION
+            )
+        return original_handle_message(self, msg)
+
+    protocol.__init__ = __init__
+    if original_handle_message is not None:
+        protocol.handle_message = handle_message
     protocol.wakeup = wakeup
     protocol.handle_voice_event = handle_voice_event
     protocol._tts_finished = _tts_finished
@@ -434,6 +498,7 @@ def install_voice_handlers(
     if original_send_messages is not None:
 
         def send_messages(self: Any, msgs: Any) -> Any:
-            return original_send_messages(self, _with_unity_audio_settings(msgs))
+            msgs = _with_wake_word_audio_bytes(self, _with_unity_audio_settings(msgs))
+            return original_send_messages(self, msgs)
 
         protocol.send_messages = send_messages

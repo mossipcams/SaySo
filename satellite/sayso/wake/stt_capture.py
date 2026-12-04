@@ -24,6 +24,7 @@ DEFAULT_MAX_AGE_DAYS = 14
 class _Command:
     run_id: str
     wake_capture_id: str | None = None
+    wake_audio_ms: int = 0
     samples: bytearray = field(default_factory=bytearray)
     transcript: str = ""
     underflow: bool = False
@@ -108,7 +109,13 @@ class SttAudioRecorder:
                 return
             time.sleep(0.005)
 
-    def begin_command(self, run_id: str, *, wake_capture_id: str | None = None) -> None:
+    def begin_command(
+        self,
+        run_id: str,
+        *,
+        wake_capture_id: str | None = None,
+        wake_audio_ms: int = 0,
+    ) -> None:
         if not self._enabled:
             return
         with self._lock:
@@ -120,6 +127,7 @@ class SttAudioRecorder:
             self._active = _Command(
                 run_id=str(run_id),
                 wake_capture_id=str(wake_capture_id) if wake_capture_id else None,
+                wake_audio_ms=int(wake_audio_ms),
                 native_clip_count=baseline,
             )
 
@@ -221,6 +229,7 @@ class SttAudioRecorder:
         return {
             "run_id": command.run_id,
             "wake_capture_id": command.wake_capture_id,
+            "wake_audio_ms": command.wake_audio_ms,
             "capture_rate": self._capture_rate,
             "sample_rate": self._sample_rate,
             "mic_gain_db": self._mic_gain_db,
