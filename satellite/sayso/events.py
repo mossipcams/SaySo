@@ -77,6 +77,20 @@ def _event_type(source: Any, name: str) -> Any:
     return getattr(source, name, object())
 
 
+def _with_unity_audio_settings(msgs: Any) -> list[Any]:
+    from aioesphomeapi.api_pb2 import VoiceAssistantRequest
+
+    msgs = list(msgs)
+    for msg in msgs:
+        if (
+            isinstance(msg, VoiceAssistantRequest)
+            and msg.start
+            and not msg.HasField("audio_settings")
+        ):
+            msg.audio_settings.volume_multiplier = 1.0
+    return msgs
+
+
 def install_voice_handlers(
     protocol: Type[Any],
     sounds: SoundsCfg,
@@ -340,3 +354,11 @@ def install_voice_handlers(
     protocol._tts_finished = _tts_finished
     protocol.stop = stop
     protocol.handle_audio = handle_audio
+
+    original_send_messages = getattr(protocol, "send_messages", None)
+    if original_send_messages is not None:
+
+        def send_messages(self: Any, msgs: Any) -> Any:
+            return original_send_messages(self, _with_unity_audio_settings(msgs))
+
+        protocol.send_messages = send_messages
