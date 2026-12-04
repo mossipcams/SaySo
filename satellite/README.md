@@ -37,8 +37,9 @@ The overlay owns one deliberate resample and the capture timeline:
   tail cut; at the old 160 ms hop these were 40-140 / 160-280 ms), above by Home
   Assistant's VAD, which opens on any prepended wake-word audio and then times
   out during the speaker's pause, closing STT before the command arrives.
-  The 220 ms default covers the detection lag's upper bound so a pauseless
-  command keeps its onset. The worst-case prepended wake audio (220 ms if the
+  The 120 ms default sits below the detection lag's upper bound because a
+  220 ms lookback leaked the Koda tail into STT. The worst-case prepended
+  wake audio (120 ms if the
   lag were 0) stays under the 280 ms burst that closed HA's STT window.
   Running inference every 80 ms costs about 45% of one Pi core versus 33% at
   160 ms.
