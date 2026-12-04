@@ -73,6 +73,33 @@ Copy `models/sayso.onnx` and `models/sayso-verifier.npz` to
 plus the mel verifier. See `models/README.md` and `models/sayso_eval.json`
 (threshold 0.5 and verifier 0.445).
 
+### Koda stream provider and Koda check (opt-in)
+
+`wake_word.provider: koda_stream` runs the streaming Koda ONNX
+(`wake/koda_stream.py`, needs onnxruntime) instead of LiveKit. The default
+`livekit` provider is unchanged. The provider accepts the same wake keys
+(`phrase`, `threshold`, `refractory_seconds`, ...) and loads
+`wake_word.model` as the streaming ONNX.
+
+`wake_word.koda_check` (a Moonshine streaming model directory) enables the
+Koda check (`wake/koda_check.py`). After a wake fires, it rescores the audio
+around the detection while the run streams to Home Assistant and aborts the run
+if the wake is rejected. Its keys are:
+
+- `koda_check_threshold`, `koda_check_margin`, `koda_check_reject_margin`,
+  `koda_check_early` (list of `[post_ms, threshold]` checkpoints)
+- `koda_check_pre_ms` / `koda_check_post_ms`: audio around the detection
+- `koda_check_peak_hops`, `koda_check_stop_at_drop`, `koda_check_labial`,
+  `koda_check_quiet_db`: peak search and quiet-room rejects
+- `koda_check_align` with `anchor_model`: align the peak on the LiveKit model
+  (nf4); the file must exist when alignment is on
+
+With the Koda check off, `koda_stream` detections run without a veto.
+
+The wake LED (`wake_led.py`) flashes the eMeet mute LED twice on each wake. It
+is best effort: it logs at debug and does nothing when no
+`/sys/class/leds/input*::mute` device exists.
+
 ### Wake mining (opt-in)
 
 Set `wake_word.mine_dir` to retain bounded scored 2 s windows for offline

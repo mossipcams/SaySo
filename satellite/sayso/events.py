@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import asyncio
@@ -8,6 +7,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, Type
 
+from . import wake_led
 from .config import SoundsCfg
 from .tracing import SatelliteTracer
 from .wake.hook import SaySoExternalWakeHook
@@ -32,7 +32,9 @@ def _mark_playback_end(
     return finished
 
 
-def _chain_chime_play(player: Any, path: str, done_callback: Callable[[], None] | None) -> None:
+def _chain_chime_play(
+    player: Any, path: str, done_callback: Callable[[], None] | None
+) -> None:
     mark = _mark_playback_end(player, done_callback)
     existing = getattr(player, "_done_callback", None)
     if existing is not None:
@@ -185,9 +187,6 @@ def install_voice_handlers(
             )
 
     def _cancel_vad_warmup(self: Any) -> None:
-        # Invalidates the pending primer flush: a pipeline teardown that lands
-        # between sending the primer and flushing the wake ring must not send
-        # audio after the pipeline is gone.
         self._sayso_vad_warmup_token = None
 
     def wakeup(self, wake_word) -> None:
@@ -200,6 +199,9 @@ def install_voice_handlers(
             _LOGGER.debug("Ignoring wake word - response playback still in flight")
             return
 
+        self._sayso_vetoed = False
+        self._sayso_run_requested = False
+        self._sayso_stt_done = False
         wake_word_phrase = wake_word.wake_word
         _LOGGER.debug("Detected wake word: %s", wake_word_phrase)
         trace.wake(wake_word_phrase)
@@ -212,6 +214,7 @@ def install_voice_handlers(
         self._timer_ring_start = None
         self._pipeline_active = True
         self._emit(LVAEvent.WAKE_WORD_DETECTED)
+        wake_led.flash()
         self.duck()
         trace.upload_started()
 
@@ -259,6 +262,7 @@ def install_voice_handlers(
                 return
             _start_capture(self, wake_word_phrase)
             self._start_audio_streaming(wake_word_phrase)
+            self._sayso_run_requested = True
             if wake_hook is not None:
                 token = object()
                 self._sayso_vad_warmup_token = token
@@ -326,6 +330,9 @@ def install_voice_handlers(
         event_type: VoiceAssistantEventType,
         data: Dict[str, str],
     ) -> None:
+        if getattr(self, "_sayso_vetoed", False):
+            _LOGGER.debug("Dropping %s from the run the Koda check aborted", event_type)
+            return
         original_handle_voice_event(self, event_type, data)
 
         if event_type in (event_stt_vad_end, event_stt_end):
@@ -338,6 +345,7 @@ def install_voice_handlers(
                 trace.playback_started()
 
         if event_type == event_stt_end:
+            self._sayso_stt_done = True
             transcript = data.get("text", "")
             if transcript.strip():
                 _LOGGER.debug("Playing acknowledgement sound after successful STT")
@@ -352,6 +360,40 @@ def install_voice_handlers(
                 return
             _LOGGER.debug("Playing failure sound after voice pipeline error")
             _fail_turn(self, "pipeline", "pipeline_error", "pipeline_error")
+
+    def _sayso_reject_wake(self, token: object, score: float) -> None:
+        if (
+            token is not getattr(self, "_sayso_wake_token", None)
+            or not self._pipeline_active
+        ):
+            return
+        if getattr(self, "_sayso_stt_done", False):
+            _LOGGER.warning(
+                "Koda check rejected the wake (score %.2f) after STT finished; too late to abort",
+                score,
+            )
+            return
+        _LOGGER.warning(
+            "Koda check rejected the wake (score %.2f); aborting the run", score
+        )
+        self._sayso_wake_token = None
+        _cancel_vad_warmup(self)
+        self._is_streaming_audio = False
+        self._pipeline_active = False
+        if getattr(self, "_sayso_run_requested", False):
+            from aioesphomeapi.api_pb2 import VoiceAssistantRequest
+
+            self._sayso_vetoed = True
+            self.send_messages([VoiceAssistantRequest(start=False)])
+        _finish_capture(self, transcript="", failed_reason="koda_check_reject")
+        unduck = getattr(self, "unduck", None)
+        if callable(unduck):
+            unduck()
+        self._emit(LVAEvent.IDLE)
+        trace.fail("wake", "koda_check_reject")
+        trace.finish()
+        if wake_hook is not None:
+            wake_hook.rearm()
 
     def _tts_finished(self, *args: Any, **kwargs: Any) -> None:
         player = getattr(self.state, "tts_player", None)
@@ -386,6 +428,7 @@ def install_voice_handlers(
     protocol._tts_finished = _tts_finished
     protocol.stop = stop
     protocol.handle_audio = handle_audio
+    protocol._sayso_reject_wake = _sayso_reject_wake
 
     original_send_messages = getattr(protocol, "send_messages", None)
     if original_send_messages is not None:

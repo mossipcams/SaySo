@@ -67,6 +67,19 @@ class WakeWordCfg:
     dma_kws_model: Path | None = None
     dma_kws_phonemes: tuple[str, ...] = ()
     dma_kws_threshold: float = 0.90
+    koda_check: Path | None = None
+    anchor_model: Path | None = None
+    koda_check_threshold: float = -13.31
+    koda_check_post_ms: int = 400
+    koda_check_pre_ms: int = 1000
+    koda_check_align: bool = False
+    koda_check_early: tuple[tuple[int, float], ...] = ()
+    koda_check_margin: float = 3.0
+    koda_check_reject_margin: float | None = None
+    koda_check_stop_at_drop: bool = False
+    koda_check_peak_hops: int = 4
+    koda_check_labial: float | None = None
+    koda_check_quiet_db: float = -60.0
 
     def __post_init__(self) -> None:
         if self.mine_detection_pre_context_ms is None:
@@ -104,7 +117,6 @@ def _req(d: dict, *keys: str) -> Any:
 
 
 def _str_tuple(value) -> tuple[str, ...]:
-    """A bare YAML string is one entry, not a sequence of characters."""
     if value is None:
         return ()
     if isinstance(value, (list, tuple)):
@@ -156,8 +168,12 @@ def load_config(path: Path = CONFIG_PATH) -> AppConfig:
             else None
         ),
         mine_threshold=float(raw.get("wake_word", {}).get("mine_threshold", 0.1)),
-        mine_pre_context_ms=int(raw.get("wake_word", {}).get("mine_pre_context_ms", 500)),
-        mine_post_context_ms=int(raw.get("wake_word", {}).get("mine_post_context_ms", 500)),
+        mine_pre_context_ms=int(
+            raw.get("wake_word", {}).get("mine_pre_context_ms", 500)
+        ),
+        mine_post_context_ms=int(
+            raw.get("wake_word", {}).get("mine_post_context_ms", 500)
+        ),
         mine_detection_pre_context_ms=(
             int(raw["wake_word"]["mine_detection_pre_context_ms"])
             if raw.get("wake_word", {}).get("mine_detection_pre_context_ms") is not None
@@ -165,17 +181,24 @@ def load_config(path: Path = CONFIG_PATH) -> AppConfig:
         ),
         mine_detection_post_context_ms=(
             int(raw["wake_word"]["mine_detection_post_context_ms"])
-            if raw.get("wake_word", {}).get("mine_detection_post_context_ms") is not None
+            if raw.get("wake_word", {}).get("mine_detection_post_context_ms")
+            is not None
             else None
         ),
-        mine_post_deadline_ms=int(raw.get("wake_word", {}).get("mine_post_deadline_ms", 1000)),
+        mine_post_deadline_ms=int(
+            raw.get("wake_word", {}).get("mine_post_deadline_ms", 1000)
+        ),
         mine_queue_size=int(raw.get("wake_word", {}).get("mine_queue_size", 32)),
         mine_max_records=int(raw.get("wake_word", {}).get("mine_max_records", 2000)),
-        mine_max_bytes=int(raw.get("wake_word", {}).get("mine_max_bytes", 256 * 1024 * 1024)),
+        mine_max_bytes=int(
+            raw.get("wake_word", {}).get("mine_max_bytes", 256 * 1024 * 1024)
+        ),
         mine_detection_cap=int(raw.get("wake_word", {}).get("mine_detection_cap", 800)),
         mine_near_cap=int(raw.get("wake_word", {}).get("mine_near_cap", 1000)),
         mine_below_cap=int(raw.get("wake_word", {}).get("mine_below_cap", 200)),
-        mine_below_sample_rate=float(raw.get("wake_word", {}).get("mine_below_sample_rate", 0.002)),
+        mine_below_sample_rate=float(
+            raw.get("wake_word", {}).get("mine_below_sample_rate", 0.002)
+        ),
         verifier=(
             Path(raw["wake_word"]["verifier"])
             if raw.get("wake_word", {}).get("verifier")
@@ -192,7 +215,49 @@ def load_config(path: Path = CONFIG_PATH) -> AppConfig:
             else None
         ),
         dma_kws_phonemes=_str_tuple(raw.get("wake_word", {}).get("dma_kws_phonemes")),
-        dma_kws_threshold=float(raw.get("wake_word", {}).get("dma_kws_threshold", 0.90)),
+        dma_kws_threshold=float(
+            raw.get("wake_word", {}).get("dma_kws_threshold", 0.90)
+        ),
+        koda_check=(
+            Path(raw["wake_word"]["koda_check"])
+            if raw.get("wake_word", {}).get("koda_check")
+            else None
+        ),
+        koda_check_threshold=float(
+            raw.get("wake_word", {}).get("koda_check_threshold", -13.31)
+        ),
+        koda_check_post_ms=int(raw.get("wake_word", {}).get("koda_check_post_ms", 400)),
+        koda_check_pre_ms=int(raw.get("wake_word", {}).get("koda_check_pre_ms", 1000)),
+        anchor_model=(
+            Path(raw["wake_word"]["anchor_model"])
+            if raw.get("wake_word", {}).get("anchor_model")
+            else None
+        ),
+        koda_check_align=bool(raw.get("wake_word", {}).get("koda_check_align", False)),
+        koda_check_early=tuple(
+            (int(ms), float(th))
+            for ms, th in raw.get("wake_word", {}).get("koda_check_early") or ()
+        ),
+        koda_check_margin=float(raw.get("wake_word", {}).get("koda_check_margin", 3.0)),
+        koda_check_reject_margin=(
+            None
+            if raw.get("wake_word", {}).get("koda_check_reject_margin") is None
+            else float(raw["wake_word"]["koda_check_reject_margin"])
+        ),
+        koda_check_stop_at_drop=bool(
+            raw.get("wake_word", {}).get("koda_check_stop_at_drop", False)
+        ),
+        koda_check_peak_hops=int(
+            raw.get("wake_word", {}).get("koda_check_peak_hops", 4)
+        ),
+        koda_check_labial=(
+            None
+            if raw.get("wake_word", {}).get("koda_check_labial") is None
+            else float(raw["wake_word"]["koda_check_labial"])
+        ),
+        koda_check_quiet_db=float(
+            raw.get("wake_word", {}).get("koda_check_quiet_db", -60.0)
+        ),
     )
     sounds = SoundsCfg(
         wake=Path(_req(raw, "sounds", "wake")),
@@ -222,7 +287,9 @@ def validate_config(cfg: AppConfig, check_port_bind: bool = True) -> None:
     if not cfg.satellite.device_name.strip():
         errors.append("satellite.device_name is empty")
     if cfg.home_assistant.port < 1 or cfg.home_assistant.port > 65535:
-        errors.append(f"home_assistant.port {cfg.home_assistant.port} is not a valid TCP port")
+        errors.append(
+            f"home_assistant.port {cfg.home_assistant.port} is not a valid TCP port"
+        )
     if cfg.audio.sample_rate != 16000:
         errors.append("audio.sample_rate must be 16000")
     if cfg.audio.capture_rate not in (16000, 44100, 48000):
@@ -241,8 +308,19 @@ def validate_config(cfg: AppConfig, check_port_bind: bool = True) -> None:
         errors.append("audio.input_device is empty; run sayso-satellite devices")
     if not cfg.audio.output_device:
         errors.append("audio.output_device is empty; run sayso-satellite devices")
-    if cfg.wake_word.provider != "livekit":
-        errors.append("wake_word.provider must be 'livekit'")
+    if cfg.wake_word.provider not in ("livekit", "koda_stream"):
+        errors.append("wake_word.provider must be 'livekit' or 'koda_stream'")
+    if (
+        cfg.wake_word.provider == "koda_stream"
+        and cfg.wake_word.koda_check_align
+        and (
+            cfg.wake_word.anchor_model is None
+            or not cfg.wake_word.anchor_model.is_file()
+        )
+    ):
+        errors.append(
+            "wake_word.anchor_model (LiveKit model for Koda-check alignment) is required and must exist"
+        )
     if not cfg.wake_word.phrase.strip():
         errors.append("wake_word.phrase is empty")
     if not (0.0 < cfg.wake_word.threshold < 1.0):
@@ -265,28 +343,37 @@ def validate_config(cfg: AppConfig, check_port_bind: bool = True) -> None:
         errors.append("wake_word.verifier_threshold must be between 0 and 1 exclusive")
     if cfg.wake_word.dma_kws_model is not None:
         if cfg.wake_word.verifier is not None:
-            errors.append("wake_word.dma_kws_model and wake_word.verifier are mutually exclusive")
+            errors.append(
+                "wake_word.dma_kws_model and wake_word.verifier are mutually exclusive"
+            )
         if not cfg.wake_word.dma_kws_model.is_file():
-            errors.append(f"wake_word.dma_kws_model file missing: {cfg.wake_word.dma_kws_model}")
+            errors.append(
+                f"wake_word.dma_kws_model file missing: {cfg.wake_word.dma_kws_model}"
+            )
         else:
-            from .wake.dma_kws_verifier import _verified_model  # local: keeps config import light
+            from .wake.dma_kws_verifier import _verified_model
 
             try:
                 _verified_model(cfg.wake_word.dma_kws_model)
-            except ValueError as exc:  # wrong or corrupt model: fail at startup, not silently at wake time
+            except ValueError as exc:
                 errors.append(f"wake_word.dma_kws_model: {exc}")
         if not (0.0 < cfg.wake_word.dma_kws_threshold < 1.0):
-            errors.append("wake_word.dma_kws_threshold must be between 0 and 1 exclusive")
+            errors.append(
+                "wake_word.dma_kws_threshold must be between 0 and 1 exclusive"
+            )
         if not cfg.wake_word.dma_kws_phonemes:
             errors.append("wake_word.dma_kws_phonemes is required with dma_kws_model")
-        from .wake.dma_kws_verifier import phoneme_ids  # local: keeps config import light
+        from .wake.dma_kws_verifier import phoneme_ids
 
         for phonemes in cfg.wake_word.dma_kws_phonemes:
             try:
                 phoneme_ids(phonemes)
             except ValueError as exc:
                 errors.append(f"wake_word.dma_kws_phonemes: {exc}")
-    if cfg.wake_word.mine_dir is not None and cfg.wake_word.mine_threshold >= cfg.wake_word.threshold:
+    if (
+        cfg.wake_word.mine_dir is not None
+        and cfg.wake_word.mine_threshold >= cfg.wake_word.threshold
+    ):
         errors.append(
             "wake_word.mine_threshold must be below wake_word.threshold; mining at or above "
             "the detect threshold captures only windows that already fired, not the "

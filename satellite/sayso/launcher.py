@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import logging
@@ -10,7 +9,11 @@ from .cli import _pulse_device
 from .config import load_config
 from .events import install_voice_handlers
 from .playback import configure_pulse_mpv, install_playback_recovery
-from .process_audio import NativeClipTally, install_native_rate_capture, install_wake_audio_path
+from .process_audio import (
+    NativeClipTally,
+    install_native_rate_capture,
+    install_wake_audio_path,
+)
 from .wake.capture import WakeCaptureRing
 from .wake.hook import SaySoExternalWakeHook, wake_ring_capacity
 from .wake import livekit
@@ -38,6 +41,12 @@ def _build_wake_provider(
         "refractory_seconds": cfg.wake_word.refractory_seconds,
         "miner": miner,
     }
+    if cfg.wake_word.provider == "koda_stream":
+        from .wake.koda_stream import KodaStreamProvider
+
+        return KodaStreamProvider(
+            **common, anchor_model_path=cfg.wake_word.anchor_model
+        )
     if cfg.wake_word.provider != "livekit":
         raise SystemExit(f"Unsupported wake_word.provider: {cfg.wake_word.provider}")
     ww = cfg.wake_word
@@ -133,7 +142,9 @@ def main() -> None:
         miner.start()
         miner.drain_acks()
         _LOGGER.info(
-            "Wake hard-negative mining enabled: %s (score >= %.2f)", mine_dir, mine_threshold
+            "Wake hard-negative mining enabled: %s (score >= %.2f)",
+            mine_dir,
+            mine_threshold,
         )
 
     provider = _build_wake_provider(cfg, miner)
@@ -153,12 +164,33 @@ def main() -> None:
     )
     ring_capacity = wake_ring_capacity(ring_pre_ms)
 
+    koda_check = None
+    if getattr(cfg.wake_word, "koda_check", None) is not None:
+        from .wake.koda_check import load_koda_check
+
+        koda_check = load_koda_check(
+            cfg.wake_word.koda_check,
+            cfg.wake_word.koda_check_threshold,
+            cfg.wake_word.koda_check_post_ms,
+            cfg.wake_word.koda_check_pre_ms,
+            wake_model=provider._model if cfg.wake_word.koda_check_align else None,
+            wake_key=provider._score_key,
+            early=cfg.wake_word.koda_check_early,
+            margin=cfg.wake_word.koda_check_margin,
+            reject_margin=cfg.wake_word.koda_check_reject_margin,
+            stop_at_drop=cfg.wake_word.koda_check_stop_at_drop,
+            peak_hops=cfg.wake_word.koda_check_peak_hops,
+            labial=cfg.wake_word.koda_check_labial,
+            quiet_db=cfg.wake_word.koda_check_quiet_db,
+        )
+
     wake_hook = SaySoExternalWakeHook(
         provider,
         preroll_ms=cfg.wake_word.preroll_ms,
         wake_skip_ms=cfg.wake_word.wake_skip_ms,
         capture_ring=WakeCaptureRing(ring_capacity),
         miner=miner,
+        koda_check=koda_check,
     )
 
     raw_ring = None
@@ -182,7 +214,9 @@ def main() -> None:
 
     install_native_rate_capture(
         lva_main,
-        capture_rate=getattr(cfg.audio, "capture_rate", getattr(cfg.audio, "sample_rate", 16000)),
+        capture_rate=getattr(
+            cfg.audio, "capture_rate", getattr(cfg.audio, "sample_rate", 16000)
+        ),
         gain_db=getattr(cfg.audio, "mic_gain_db", 0.0),
         channels=cfg.audio.channels,
         auto_gain=cfg.audio.auto_gain,
@@ -210,5 +244,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
     main()

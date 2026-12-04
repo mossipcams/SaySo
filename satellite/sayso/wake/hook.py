@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import logging
@@ -20,8 +19,12 @@ _RING_HEADROOM_SAMPLES = SAMPLE_RATE * 5
 
 def wake_ring_capacity(preroll_ms: int) -> int:
     return (
-        (preroll_ms * SAMPLE_RATE) // 1000 + WINDOW_SAMPLES + HOP_SAMPLES + _RING_HEADROOM_SAMPLES
+        (preroll_ms * SAMPLE_RATE) // 1000
+        + WINDOW_SAMPLES
+        + HOP_SAMPLES
+        + _RING_HEADROOM_SAMPLES
     )
+
 
 DEFAULT_WAKE_SKIP_MS = 120
 
@@ -33,7 +36,6 @@ class _WakePhrase:
 
 
 class SaySoExternalWakeHook:
-
     def __init__(
         self,
         provider: WakeWordProvider,
@@ -42,11 +44,14 @@ class SaySoExternalWakeHook:
         wake_skip_ms: int = DEFAULT_WAKE_SKIP_MS,
         capture_ring: WakeCaptureRing | None = None,
         miner: HardNegativeMiner | None = None,
+        koda_check: Any = None,
     ) -> None:
         self._provider = provider
         self._buffer = WakeAudioBuffer(WINDOW_SAMPLES, HOP_SAMPLES)
         ring_capacity = wake_ring_capacity(preroll_ms)
-        self._ring = capture_ring if capture_ring is not None else WakeCaptureRing(ring_capacity)
+        self._ring = (
+            capture_ring if capture_ring is not None else WakeCaptureRing(ring_capacity)
+        )
         self._miner = miner
         if self._miner is not None:
             self._miner.bind_ring(self._ring)
@@ -57,6 +62,7 @@ class SaySoExternalWakeHook:
         self._get_satellite: Callable[[], Any] | None = None
         self._detection_index: int | None = None
         self._wake_boundary: int | None = None
+        self._koda_check = koda_check
 
     def bind_satellite(self, getter: Callable[[], Any]) -> None:
         self._get_satellite = getter
@@ -86,7 +92,11 @@ class SaySoExternalWakeHook:
     def rearm(self) -> None:
         self._buffer.rearm_with_silence()
         if self._miner is not None:
-            trigger = self._detection_index if self._detection_index is not None else self._ring.end_index
+            trigger = (
+                self._detection_index
+                if self._detection_index is not None
+                else self._ring.end_index
+            )
             self._miner.snapshot_pre_trigger(trigger, synthetic_padding=True)
             self._miner.note_rearm()
         self._ring.reset()
@@ -168,7 +178,10 @@ class SaySoExternalWakeHook:
             and self._wake_boundary is not None
             and detection.sample_index <= self._wake_boundary
         ):
-            if self._miner is not None and self._miner.latest_detection_capture_id is not None:
+            if (
+                self._miner is not None
+                and self._miner.latest_detection_capture_id is not None
+            ):
                 self._miner.publish_wake_outcome(
                     self._miner.latest_detection_capture_id,
                     accepted=False,
@@ -196,6 +209,16 @@ class SaySoExternalWakeHook:
             return
         if capture_id is not None:
             setattr(satellite, "_sayso_wake_capture_id", capture_id)
+        if self._koda_check is not None and detection.sample_index is not None:
+            token = object()
+            setattr(satellite, "_sayso_wake_token", token)
+            reject = getattr(satellite, "_sayso_reject_wake", None)
+            if reject is not None:
+                self._koda_check.start(
+                    self._ring,
+                    detection.sample_index,
+                    lambda score: reject(token, score),
+                )
         try:
             satellite.wakeup(_WakePhrase(detection.phrase))
         except Exception:
