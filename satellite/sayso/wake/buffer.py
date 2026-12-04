@@ -75,6 +75,15 @@ class PrerollFlush:
     underflow: bool = False
 
 
+@dataclass(frozen=True)
+class WakeSpanAudio:
+
+    span: bytes
+    command: bytes
+    span_ms: int
+    underflow: bool = False
+
+
 class WakePrerollLookback:
 
     def __init__(self, preroll_ms: int, sample_rate: int = 16000) -> None:
