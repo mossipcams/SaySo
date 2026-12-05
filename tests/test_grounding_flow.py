@@ -322,3 +322,46 @@ async def test_text_ungrounded_clarifies(grounding_flow) -> None:
     assert _speech(result) == expected
     assert result.continue_conversation is True
     assert "grounding-conv" in grounding_flow.agent._held
+
+
+async def test_repeated_full_command_after_clarification_runs_fresh(grounding_flow) -> None:
+    call = ToolCall(id="call", name="HassTurnOn", arguments={"name": "Shelf lamp"})
+    first = grounding_flow.make_turn("turn on the cornet lamp")
+    await grounding_flow.answer(first, [call])
+    grounding_flow.api.async_call_tool.reset_mock()
+
+    second = grounding_flow.make_turn("turn off the corner lamp")
+    fresh = ToolCall(id="fresh", name="HassTurnOn", arguments={"name": "Corner lamp"})
+    await grounding_flow.answer(second, [fresh])
+
+    grounding_flow.engine.async_chat_completion.assert_awaited_once()
+    grounding_flow.api.async_call_tool.assert_awaited_once()
+    assert "grounding-conv" not in grounding_flow.agent._held
+
+
+async def test_same_command_repeated_after_clarification_runs_fresh(grounding_flow) -> None:
+    call = ToolCall(id="call", name="HassTurnOn", arguments={"name": "Shelf lamp"})
+    first = grounding_flow.make_turn("turn on the cornet lamp")
+    await grounding_flow.answer(first, [call])
+    grounding_flow.api.async_call_tool.reset_mock()
+
+    second = grounding_flow.make_turn("turn on the cornet lamp")
+    await grounding_flow.answer(second, [call])
+
+    grounding_flow.engine.async_chat_completion.assert_awaited_once()
+
+
+async def test_two_option_filler_answer_resolves_held(grounding_flow) -> None:
+    text = "turn on the corner or shelf lamp"
+    call = ToolCall(id="call", name="HassTurnOn", arguments={"name": "Lamp"})
+    await grounding_flow.answer(grounding_flow.make_turn(text), [call])
+    grounding_flow.api.async_call_tool.reset_mock()
+
+    result = await grounding_flow.answer(grounding_flow.make_turn("the shelf one"), [])
+
+    grounding_flow.engine.async_chat_completion.assert_not_awaited()
+    grounding_flow.api.async_call_tool.assert_awaited_once()
+    assert grounding_flow.api.async_call_tool.await_args.args[0].tool_args["name"] == (
+        "Shelf lamp"
+    )
+    assert _speech(result) == "Done."

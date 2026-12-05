@@ -66,6 +66,7 @@ from .grounding import (
     drop_unspoken_area,
     support,
     tokens,
+    word_ratio,
 )
 from .name_resolver import ask_speech, resolve_names
 from .routing import (
@@ -319,11 +320,23 @@ def _resolve_held_option(held: _Held, text: str) -> GroundingEntity | None:
         for option in held.options
     ]
     best_score, best_option = max(scored, key=lambda pair: pair[0])
-    if best_score >= 0.5 and all(
-        best_score > score for score, option in scored if option is not best_option
+    if (
+        best_score >= 0.5
+        and all(
+            best_score > score for score, option in scored if option is not best_option
+        )
+        and _names_only(best_option, words)
     ):
         return best_option
     return None
+
+
+def _names_only(option: GroundingEntity, words: list[str]) -> bool:
+    known = {word for label in (option.name, *option.aliases) for word in tokens(label)}
+    known |= FILLER | YES_ANSWER
+    return all(
+        any(word_ratio(word, label) >= 0.6 for label in known) for word in words
+    )
 
 
 def _grounding_home(
