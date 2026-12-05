@@ -25,4 +25,4 @@ override-dependencies = ["aioesphomeapi==46.31.0"]
 environments = ["sys_platform != 'darwin' or platform_machine != 'x86_64'"]
 
 [tool.uv.sources]
-linux-voice-assistant = { git = "https://github.com/OHF-Voice/linux-voice-assistant.git", tag = "v1.1.18" }
+linux-voice-assistant = { git = "https://github.com/OHF-Voice/linux-voice-assistant.git", tag = "v2.1.0" }
