@@ -46,7 +46,9 @@ from .const import (
     ERROR_TOOL_ITERATION_LIMIT,
     ERROR_CANCELLED,
     HA_MATCH_FAILED_ERROR,
+    DID_NOT_GET_THAT_REPLIES,
     HELD_CALL_TTL,
+    RETRY_WINDOW_TTL,
 )
 from .diagnostics import BoundaryFailureCode, BoundaryPhase
 from .exceptions import (
@@ -398,6 +400,7 @@ class SaySoConversationEntity(
         self._attr_unique_id = entry.entry_id
 
         self._held: dict[str, _Held] = {}
+        self._retry_windows: dict[str, float] = {}
         self._attr_device_info = dr.DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
             name=entry.title,
@@ -441,13 +444,59 @@ class SaySoConversationEntity(
         )
         span = trace.open(Stage.SAYSO_REQUEST)
         try:
-            return await self._async_answer(turn)
+            result = await self._async_answer(turn)
+            return self._retry_window(chat_log, result)
         except Exception as err:
             trace.fail(Stage.SAYSO_REQUEST, ErrorType.UNKNOWN, type(err).__name__)
             raise
         finally:
             trace.close(span, success=trace.success is not False)
             self._runtime.tracer.async_finish(trace)
+
+    def _retry_window(
+        self,
+        chat_log: conversation.ChatLog,
+        result: conversation.ConversationResult,
+    ) -> conversation.ConversationResult:
+        conversation_id = chat_log.conversation_id
+        if not self._failed_turn(chat_log, result):
+            self._retry_windows.pop(conversation_id, None)
+            return result
+        now = time.monotonic()
+        expires = self._retry_windows.get(conversation_id)
+        if expires is not None and now < expires:
+            del self._retry_windows[conversation_id]
+            return result
+        self._retry_windows[conversation_id] = now + RETRY_WINDOW_TTL
+        return conversation.ConversationResult(
+            response=result.response,
+            conversation_id=result.conversation_id,
+            continue_conversation=True,
+        )
+
+    def _failed_turn(
+        self,
+        chat_log: conversation.ChatLog,
+        result: conversation.ConversationResult,
+    ) -> bool:
+        if result.continue_conversation:
+            return False
+        if result.response.response_type == intent.IntentResponseType.ERROR:
+            return True
+        last_user_index = max(
+            (
+                index
+                for index, content in enumerate(chat_log.content)
+                if isinstance(content, conversation.UserContent)
+            ),
+            default=-1,
+        )
+        if any(
+            isinstance(content, conversation.ToolResultContent)
+            for content in chat_log.content[last_user_index + 1 :]
+        ):
+            return False
+        return _is_did_not_get_that(_plain_speech(result))
 
     async def _async_answer(self, turn: _Turn) -> conversation.ConversationResult:
         chat_log, trace = turn.chat_log, turn.trace
@@ -954,6 +1003,22 @@ def _code_spoken_reply(
     if _tool_suffix(call.name) == TIMER_STATUS:
         return None
     return "Done."
+
+
+def _plain_speech(result: conversation.ConversationResult) -> str:
+    speech = result.response.speech.get("plain")
+    if not isinstance(speech, dict):
+        return ""
+    text = speech.get("speech")
+    return text if isinstance(text, str) else ""
+
+
+def _is_did_not_get_that(text: str) -> bool:
+    normalized = " ".join(text.casefold().split())
+    return any(
+        normalized == " ".join(phrase.casefold().split())
+        for phrase in DID_NOT_GET_THAT_REPLIES
+    )
 
 
 def _error_result(
