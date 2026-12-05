@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.24.0](https://github.com/mossipcams/SaySo/compare/1.23.0...1.24.0) (2026-12-05)
+
+
+### Features
+
+* **satellite:** send wake-word audio so Voice Support ends commands correctly ([9c46b97](https://github.com/mossipcams/SaySo/commit/9c46b97f015bcbe64c2c47caa86911ca14690ed9))
+* **satellite:** upstream Koda check, koda_stream provider and wake LED ([68fce99](https://github.com/mossipcams/SaySo/commit/68fce9940a8503c3a413e7472b9918600f85bb17))
+
+
+### Bug Fixes
+
+* **satellite:** default wake lookback to 120 ms ([365af2f](https://github.com/mossipcams/SaySo/commit/365af2f04c1e1220cd96de6a558a32e50b098eb6))
+* **satellite:** make CLI wrapper executable and self-contained ([b2b323c](https://github.com/mossipcams/SaySo/commit/b2b323c2fc20b9b24851c3da104fae179cd05163))
+* **satellite:** send explicit audio settings on pipeline start ([438c0eb](https://github.com/mossipcams/SaySo/commit/438c0ebc4c753f3be4497bff6ddd34c60b1e8379))
+
+
+### Performance Improvements
+
+* **satellite:** skip post-playback gate on idle wakes ([f6f1c93](https://github.com/mossipcams/SaySo/commit/f6f1c93b4468fc96379895d45e348ded1a534ac9))
+
+
+### Documentation
+
+* **satellite:** record raw-audio pipeline (no gain, NS, AGC or AEC) ([73a81f5](https://github.com/mossipcams/SaySo/commit/73a81f55e7bf8dfefb5efd833631bcb463a1e112))
+* **satellite:** show AGC/NS pinned off in the STT tap chain ([5e7ad1a](https://github.com/mossipcams/SaySo/commit/5e7ad1a785430a716867bdf2bd128584c8d6af7a))
+
 ## [1.23.0](https://github.com/mossipcams/SaySo/compare/1.22.1...1.23.0) (2026-12-03)
 
 
