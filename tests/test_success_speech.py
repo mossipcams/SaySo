@@ -321,6 +321,21 @@ def test_set_volume_with_failed_entries_returns_none() -> None:
     assert speech is None
 
 
+@pytest.mark.parametrize(
+    ("level", "expected"),
+    [(0.26, "Volume at 26."), (0.0, "Volume at 0."), (1.0, "Volume at 100.")],
+)
+def test_set_volume_speaks_normalized_level(level: float, expected: str) -> None:
+    speech = success_speech("HassSetVolume", {"volume_level": level}, _data([TARGET]))
+    assert speech == expected
+
+
+@pytest.mark.parametrize("level", [True, False, 1.5, -0.1, "26", None])
+def test_set_volume_invalid_level_returns_none(level: Any) -> None:
+    speech = success_speech("HassSetVolume", {"volume_level": level}, _data([TARGET]))
+    assert speech is None
+
+
 def test_light_brightness_only_speaks_percent() -> None:
     speech = success_speech("HassLightSet", {"brightness": 40}, _data([TARGET]))
     assert speech == "Brightness at 40 percent."
@@ -486,7 +501,15 @@ TOOLS = [
     ),
     _IntentStub(
         "HassSetVolume",
-        vol.Schema({vol.Required("volume_level"): vol.Coerce(int)}),
+        vol.Schema(
+            {
+                vol.Required("volume_level"): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(min=0, max=100),
+                    lambda val: val / 100,
+                )
+            }
+        ),
     ),
     _IntentStub(
         "HassLightSet",
@@ -706,6 +729,25 @@ async def test_voice_string_volume_speaks_templated_reply(hass: HomeAssistant) -
         voice=True,
     )
     assert speech == "Volume at 30."
+    complete.assert_not_awaited()
+
+
+async def test_voice_integer_volume_speaks_normalized_reply(
+    hass: HomeAssistant,
+) -> None:
+    speech, complete = await _run(
+        hass,
+        [
+            ToolCall(
+                id="call",
+                name="HassSetVolume",
+                arguments={"volume_level": 26},
+            )
+        ],
+        [_NewShapeContent(_data([TARGET]))],
+        voice=True,
+    )
+    assert speech == "Volume at 26."
     complete.assert_not_awaited()
 
 
