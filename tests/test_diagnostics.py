@@ -12,7 +12,7 @@ from homeassistant.components.light import ColorMode, LightEntity
 from homeassistant.const import CONF_API_KEY, CONF_URL
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import intent
+from homeassistant.helpers import area_registry as ar, intent
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import setup_test_component_platform
 
@@ -186,11 +186,12 @@ def _assert_safe_boundary_diagnostics(
 
 
 @pytest.mark.parametrize(
-    ("expected_code", "side_effect"),
+    ("expected_code", "side_effect", "utterance"),
     [
         pytest.param(
             "request_timeout",
             SaySoTimeoutError("llama.cpp request timed out"),
+            "Turn on the living room light",
             id="request_timeout",
         ),
         pytest.param(
@@ -201,6 +202,7 @@ def _assert_safe_boundary_diagnostics(
                     ToolCall(id="call_1", name="NotARealTool", arguments={}),
                 ],
             ),
+            "Turn on the living room light",
             id="unavailable_tool",
         ),
         pytest.param(
@@ -215,6 +217,7 @@ def _assert_safe_boundary_diagnostics(
                     ),
                 ],
             ),
+            "Turn on the living room light",
             id="schema_mismatch",
         ),
         pytest.param(
@@ -229,6 +232,7 @@ def _assert_safe_boundary_diagnostics(
                     ),
                 ],
             ),
+            "Turn on the living room light",
             id="invalid_arguments",
         ),
         pytest.param(
@@ -243,6 +247,7 @@ def _assert_safe_boundary_diagnostics(
                     ),
                 ],
             ),
+            "Turn on the nonexistent room light",
             id="tool_execution_failed",
         ),
     ],
@@ -253,8 +258,10 @@ async def test_boundary_diagnostics_record_failure_codes(
     assist_light: None,
     expected_code: str,
     side_effect: Any,
+    utterance: str,
 ) -> None:
     entry = await _create_entry_with_api_key(hass, "super-secret-api-key")
+    ar.async_get(hass).async_create("Nonexistent Room")
 
     mock_side_effect: Any
     if isinstance(side_effect, SaySoTimeoutError):
@@ -269,7 +276,7 @@ async def test_boundary_diagnostics_record_failure_codes(
         "chat_completion",
         new=AsyncMock(side_effect=mock_side_effect),
     ):
-        await _converse(hass, entry, "Turn on the living room light")
+        await _converse(hass, entry, utterance)
 
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
     _assert_safe_boundary_diagnostics(diagnostics, expected_code=expected_code)

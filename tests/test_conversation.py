@@ -12,7 +12,7 @@ from homeassistant.components.fan import FanEntity
 from homeassistant.components.light import ColorMode, LightEntity
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import intent, llm
+from homeassistant.helpers import area_registry as ar, intent, llm
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import setup_test_component_platform
 
@@ -763,7 +763,12 @@ async def test_batched_tool_calls_transcript_and_follow_up(
         "custom_components.sayso.conversation.conversation.async_get_result_from_chat_log",
         side_effect=_capture_text,
     ):
-        result = await _converse(hass, entry, "Run the batched tool calls")
+        ar.async_get(hass).async_create("Nonexistent Room")
+        result = await _converse(
+            hass,
+            entry,
+            "Run the batched tool calls for the living room and nonexistent room",
+        )
 
     if expect_follow_up:
         assert mock_chat.await_count == 2
@@ -787,7 +792,11 @@ async def test_batched_tool_calls_transcript_and_follow_up(
         assert _speech(result) == "Done."
     else:
         assert result.response.response_type == intent.IntentResponseType.ERROR
-        assert _speech(result) == ("Sorry, I didn't understand that." if len(tool_calls) == 1 else ERROR_ACTION_FAILED)
+        assert _speech(result) == (
+            "I couldn't find Nonexistent Room."
+            if len(tool_calls) == 1
+            else ERROR_ACTION_FAILED
+        )
 
 
 async def test_multi_tool_follow_up_inference_payload(
@@ -1681,6 +1690,7 @@ async def test_tool_execution_failure_fails_closed(
             )
         ),
     ) as mock_chat:
+        ar.async_get(hass).async_create("Nonexistent Room")
         result = await _converse(hass, entry, "Turn on the nonexistent room light")
 
     mock_chat.assert_awaited_once()

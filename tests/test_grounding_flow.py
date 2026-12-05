@@ -301,9 +301,24 @@ async def test_expired_held_ignored(grounding_flow, monkeypatch) -> None:
 
 async def test_non_voice_executes_without_clarification(grounding_flow) -> None:
     call = ToolCall(id="call", name="HassTurnOn", arguments={"name": "Shelf lamp"})
-    turn = grounding_flow.make_turn("turn on the cornet lamp", voice=False)
+    turn = grounding_flow.make_turn("turn on the shelf lamp", voice=False)
     result = await grounding_flow.answer(turn, [call])
 
     grounding_flow.api.async_call_tool.assert_awaited_once()
     assert _speech(result) == "Done."
     assert "grounding-conv" not in grounding_flow.agent._held
+
+
+async def test_text_ungrounded_clarifies(grounding_flow) -> None:
+    call = ToolCall(id="call", name="HassTurnOn", arguments={"name": "Shelf lamp"})
+    text = "turn on the cornet lamp"
+    turn = grounding_flow.make_turn(text, voice=False)
+    expected = _clarify_speech(grounding_flow, text, call, voice=False)
+    assert expected == "Did you mean the Corner lamp?"
+
+    result = await grounding_flow.answer(turn, [call])
+
+    grounding_flow.api.async_call_tool.assert_not_awaited()
+    assert _speech(result) == expected
+    assert result.continue_conversation is True
+    assert "grounding-conv" in grounding_flow.agent._held

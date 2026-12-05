@@ -293,10 +293,6 @@ class _Turn:
         return batch_failed, ha_error, ha_error_text, results
 
 
-def _is_voice_turn(user_input: conversation.ConversationInput) -> bool:
-    return bool(getattr(user_input, "satellite_id", None) or user_input.device_id)
-
-
 def _executed_args(tool: llm.Tool, args: dict[str, Any]) -> dict[str, Any]:
     try:
         return dict(tool.parameters(args))
@@ -498,11 +494,7 @@ class SaySoConversationEntity(
             )
 
         held = self._held.pop(chat_log.conversation_id, None)
-        if (
-            held is not None
-            and time.monotonic() < held.expires
-            and _is_voice_turn(turn.user_input)
-        ):
+        if held is not None and time.monotonic() < held.expires:
             words = tokens(turn.user_input.text)
             if (
                 words
@@ -632,7 +624,7 @@ class SaySoConversationEntity(
                 current = corrected.tool_calls
                 continue
 
-            if _is_voice_turn(turn.user_input) and not suppress_grounding:
+            if not suppress_grounding:
                 home = _grounding_home(
                     self.hass,
                     turn.user_input,
