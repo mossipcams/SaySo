@@ -381,6 +381,7 @@ def install_voice_handlers(
             trace.upload_completed()
 
         if event_type == event_intent_end:
+            wake_led.stop_thinking()
             trace.set_conversation_id(data.get("conversation_id"))
         elif event_type in (event_tts_end, event_intent_progress):
             if getattr(self, "_tts_played", False):
@@ -392,14 +393,18 @@ def install_voice_handlers(
             if transcript.strip():
                 _LOGGER.debug("Playing acknowledgement sound after successful STT")
                 _finish_capture(self, transcript=transcript)
+                wake_led.start_thinking()
                 _schedule_chime_play(self.state.tts_player, str(sounds.wake), None)
             else:
                 _LOGGER.debug("Playing failure sound after empty STT transcript")
+                wake_led.stop_thinking()
                 _fail_turn(self, "stt", "stt_failed", "empty_transcript")
         elif event_type == event_error:
             if data.get("code") == _DUPLICATE_WAKE_UP_CODE:
+                wake_led.stop_thinking()
                 _LOGGER.debug("Wake race lost to another satellite; no failure sound")
                 return
+            wake_led.stop_thinking()
             _LOGGER.debug("Playing failure sound after voice pipeline error")
             _fail_turn(self, "pipeline", "pipeline_error", "pipeline_error")
 
@@ -419,6 +424,7 @@ def install_voice_handlers(
             "Koda check rejected the wake (score %.2f); aborting the run", score
         )
         self._sayso_wake_token = None
+        wake_led.stop_thinking()
         _cancel_vad_warmup(self)
         self._is_streaming_audio = False
         self._pipeline_active = False
@@ -441,6 +447,7 @@ def install_voice_handlers(
         player = getattr(self.state, "tts_player", None)
         if player is not None:
             player._sayso_last_playback_end = time.monotonic()
+        wake_led.stop_thinking()
         _cancel_vad_warmup(self)
         original_tts_finished(self, *args, **kwargs)
         trace.playback_completed()
@@ -452,6 +459,7 @@ def install_voice_handlers(
             wake_hook.rearm()
 
     def stop(self) -> None:
+        wake_led.stop_thinking()
         _cancel_vad_warmup(self)
         original_stop(self)
         trace.fail("playback", "playback_interrupted")

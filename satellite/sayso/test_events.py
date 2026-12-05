@@ -484,3 +484,108 @@ def test_error_chime_does_not_steal_in_flight_tts_callback(
 
     tts_player.eof()
     wake_hook.rearm.assert_called_once_with()
+
+
+def _stub_thinking_led(monkeypatch: pytest.MonkeyPatch):
+    start = Mock()
+    stop = Mock()
+    monkeypatch.setattr(
+        "satellite.sayso.events.wake_led",
+        SimpleNamespace(flash=Mock(), start_thinking=start, stop_thinking=stop),
+    )
+    return start, stop
+
+
+def test_stt_end_with_text_starts_thinking_led(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    start, stop = _stub_thinking_led(monkeypatch)
+    protocol = _install_test_handlers(monkeypatch, sounds)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = SimpleNamespace(state=SimpleNamespace(tts_player=tts_player))
+
+    protocol.handle_voice_event(
+        satellite,
+        _EventType.VOICE_ASSISTANT_STT_END,
+        {"text": "turn on the lights"},
+    )
+
+    start.assert_called_once_with()
+    stop.assert_not_called()
+
+
+def test_stt_end_empty_stops_thinking_led(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    start, stop = _stub_thinking_led(monkeypatch)
+    protocol = _install_test_handlers(monkeypatch, sounds)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = SimpleNamespace(state=SimpleNamespace(tts_player=tts_player))
+
+    protocol.handle_voice_event(
+        satellite,
+        _EventType.VOICE_ASSISTANT_STT_END,
+        {"text": "   "},
+    )
+
+    start.assert_not_called()
+    stop.assert_called_once_with()
+
+
+def test_intent_end_stops_thinking_led(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    monkeypatch.setattr(_EventType, "VOICE_ASSISTANT_INTENT_END", 4, raising=False)
+    sounds = _sounds(tmp_path)
+    start, stop = _stub_thinking_led(monkeypatch)
+    protocol = _install_test_handlers(monkeypatch, sounds)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = SimpleNamespace(state=SimpleNamespace(tts_player=tts_player))
+
+    protocol.handle_voice_event(
+        satellite,
+        _EventType.VOICE_ASSISTANT_INTENT_END,
+        {"conversation_id": "conv-1"},
+    )
+
+    stop.assert_called_once_with()
+    start.assert_not_called()
+
+
+def test_voice_assistant_error_stops_thinking_led(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    start, stop = _stub_thinking_led(monkeypatch)
+    protocol = _install_test_handlers(monkeypatch, sounds)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = SimpleNamespace(state=SimpleNamespace(tts_player=tts_player))
+
+    protocol.handle_voice_event(
+        satellite, _EventType.VOICE_ASSISTANT_ERROR, {"code": "pipeline_error"}
+    )
+
+    stop.assert_called_once_with()
+    start.assert_not_called()
+
+
+def test_duplicate_wake_error_stops_thinking_led(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    start, stop = _stub_thinking_led(monkeypatch)
+    protocol = _install_test_handlers(monkeypatch, sounds)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = SimpleNamespace(state=SimpleNamespace(tts_player=tts_player))
+
+    protocol.handle_voice_event(
+        satellite,
+        _EventType.VOICE_ASSISTANT_ERROR,
+        {"code": "duplicate_wake_up_detected"},
+    )
+
+    stop.assert_called_once_with()
+    start.assert_not_called()
+    assert tts_player.play_calls == []
