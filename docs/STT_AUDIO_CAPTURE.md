@@ -23,7 +23,9 @@ must be restored.
 ## Where the tap is
 
 `satellite` -> LVA capture -> **native-rate capture, no resample** (see
-`satellite/sayso/process_audio.py`) -> AGC/NS stage pinned off (auto_gain 0, noise_suppression 0) -> wake hook
+`satellite/sayso/process_audio.py`): the PipeWire graph runs the mic at its
+native 16 kHz with no resample — see the "PipeWire graph rate" subsection in
+`satellite/README.md` -> AGC/NS stage pinned off (auto_gain 0, noise_suppression 0) -> wake hook
 -> `satellite.handle_audio` -> Home Assistant.
 
 The silence pre-roll uses the same `handle_audio` tap before the wake ring is
