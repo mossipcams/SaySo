@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import struct
@@ -12,7 +11,8 @@ from satellite.sayso.generate_sounds import (
     UNAVAILABLE_DURATION,
     UNAVAILABLE_FREQS,
     WAKE_DURATION,
-    WAKE_FREQS,
+    WAKE_NOTES,
+    write_chime,
     write_tone,
 )
 
@@ -44,14 +44,22 @@ def test_notification_tones_are_long_loud_and_distinct(tmp_path: Path) -> None:
     assert NOTIFICATION_VOLUME >= 0.6
 
     cases = [
-        ("wake.wav", WAKE_FREQS, WAKE_DURATION),
-        ("failure.wav", FAILURE_FREQS, FAILURE_DURATION),
-        ("unavailable.wav", UNAVAILABLE_FREQS, UNAVAILABLE_DURATION),
+        (
+            "wake.wav",
+            lambda path: write_chime(
+                path, WAKE_NOTES, WAKE_DURATION, NOTIFICATION_VOLUME
+            ),
+        ),
+        ("failure.wav", lambda path: write_tone(path, FAILURE_FREQS, FAILURE_DURATION)),
+        (
+            "unavailable.wav",
+            lambda path: write_tone(path, UNAVAILABLE_FREQS, UNAVAILABLE_DURATION),
+        ),
     ]
     peaks: dict[str, int] = {}
-    for name, freqs, duration in cases:
+    for name, write_sound in cases:
         path = tmp_path / name
-        write_tone(path, freqs, duration)
+        write_sound(path)
 
         actual_duration, peak = _read_wav_peak_and_duration(path)
         assert actual_duration >= 0.7, name
@@ -59,7 +67,7 @@ def test_notification_tones_are_long_loud_and_distinct(tmp_path: Path) -> None:
         assert peak > int(OLD_DEFAULT_VOLUME * 32767), name
         peaks[name] = peak
 
-    wake_pitch = sum(WAKE_FREQS) / len(WAKE_FREQS)
+    wake_pitch = sum(freq for freq, _ in WAKE_NOTES) / len(WAKE_NOTES)
     failure_pitch = sum(FAILURE_FREQS) / len(FAILURE_FREQS)
     unavailable_pitch = sum(UNAVAILABLE_FREQS) / len(UNAVAILABLE_FREQS)
     assert wake_pitch > unavailable_pitch > failure_pitch
