@@ -170,6 +170,27 @@ its group as well: `sudo usermod -aG pulse-access sayso`.
 configured source and sink appear, so startup fails fast and loudly when the
 audio server is not reachable.
 
+### PipeWire graph rate
+
+The eMeet microphone is natively 16 kHz. A PipeWire graph that only allows
+48 kHz resamples it twice (16 -> 48 -> 16 kHz), and that double resample cuts
+everything above about 6.8 kHz. `satellite/pipewire/10-sayso-rates.conf` adds
+16000 to the graph's allowed rates so the mic source runs at its native rate
+with no resample.
+
+Install it for the audio user (the user running the PipeWire session):
+
+```bash
+mkdir -p ~/.config/pipewire/pipewire.conf.d
+cp satellite/pipewire/10-sayso-rates.conf ~/.config/pipewire/pipewire.conf.d/
+systemctl --user restart pipewire pipewire-pulse wireplumber
+sudo systemctl restart sayso-satellite
+```
+
+Verify with `pw-top`: the eMeet input and the `linux-voice-assistant` stream
+must both show 16000. The eMeet speaker only supports 48 kHz, so it stays at
+48000 while the mic runs at 16 kHz; TTS and the chimes are unaffected.
+
 ## Deploying
 
 `/opt/sayso-satellite` is not a git checkout. Deploy from a clone on the
