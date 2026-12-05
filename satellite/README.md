@@ -50,7 +50,9 @@ The overlay owns one deliberate resample and the capture timeline:
   payload (`flush_preroll` still emits `[trim, now]`). Default is 0. There is
   no AEC on this path (`webrtc-noise-gain` exposes AGC/NS only).
 - Gain is a single fixed `audio.mic_gain_db` multiply applied once, not a
-  runtime lookup. AGC and NS are pinned from config; the default is NS off.
+  runtime lookup. AGC and NS are pinned from config; the default is NS off. The
+  deployed satellite runs `mic_gain_db: 0.0` and `aec_gate_ms: 0`, so no
+  processing is applied to mic audio.
 - The exact PCM sent to Home Assistant is retained. See
   `docs/STT_AUDIO_CAPTURE.md` for the milestone-0 listening check.
 

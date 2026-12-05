@@ -22,8 +22,8 @@ must be restored.
 
 ## Where the tap is
 
-`satellite` -> LVA capture -> **native-rate capture + one resample** (see
-`satellite/sayso/process_audio.py`) -> WebRTC AGC/NS (fixed config) -> wake hook
+`satellite` -> LVA capture -> **native-rate capture, no resample** (see
+`satellite/sayso/process_audio.py`) -> AGC/NS stage pinned off (auto_gain 0, noise_suppression 0) -> wake hook
 -> `satellite.handle_audio` -> Home Assistant.
 
 The silence pre-roll uses the same `handle_audio` tap before the wake ring is
@@ -58,14 +58,20 @@ preroll `underflow` flag.
 ```yaml
 audio:
   sample_rate: 16000        # transport rate to Home Assistant (fixed)
-  capture_rate: 44100       # native device rate; one deliberate resample
-  mic_gain_db: 6.0          # fixed gain, applied once
+  capture_rate: 16000       # eMeet native rate; equals sample_rate, so no resample
+  mic_gain_db: 0.0          # raw mic signal; no gain applied
   noise_suppression: 0      # stay off until a test proves it helps
   auto_gain: 0              # no AGC
-  aec_gate_ms: 0            # optional extra delay before the mic opens (does not strip STT audio)
+  aec_gate_ms: 0            # no extra delay; mic opens as soon as playback ends
   stt_capture_enabled: true
   stt_capture_dir: /var/lib/sayso-satellite/stt_capture
 ```
+
+The deployed voice path applies no gain, no AGC, no noise suppression, and no
+AEC processing. The only remaining processing is inside the eMeet microphone,
+and it cannot be disabled. Home Assistant receives `auto_gain: 0`,
+`noise_suppression: 0`, and volume 1.0, so its speex-based audio enhancer
+stays off.
 
 `mic_gain_db`, `noise_suppression`, and `auto_gain` are pinned from this file at
 startup and cannot be changed at runtime. Home Assistant still shows its mic
