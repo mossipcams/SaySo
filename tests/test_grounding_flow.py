@@ -299,6 +299,23 @@ async def test_expired_held_ignored(grounding_flow, monkeypatch) -> None:
     assert _speech(result) == "Okay then."
 
 
+async def test_clarification_prunes_other_held_by_expiry(grounding_flow, monkeypatch) -> None:
+    anchor = 1_000.0
+    monkeypatch.setattr(time, "monotonic", lambda: anchor)
+    call = ToolCall(id="call", name="HassTurnOn", arguments={"name": "Shelf lamp"})
+    expired = _Held([call], 0, (), anchor - 1)
+    unexpired = _Held([call], 0, (), anchor + 300)
+    grounding_flow.agent._held["other-conv"] = expired
+    grounding_flow.agent._held["third-conv"] = unexpired
+
+    first = grounding_flow.make_turn("turn on the cornet lamp")
+    await grounding_flow.answer(first, [call])
+
+    assert "other-conv" not in grounding_flow.agent._held
+    assert grounding_flow.agent._held["third-conv"] is unexpired
+    assert "grounding-conv" in grounding_flow.agent._held
+
+
 async def test_non_voice_executes_without_clarification(grounding_flow) -> None:
     call = ToolCall(id="call", name="HassTurnOn", arguments={"name": "Shelf lamp"})
     turn = grounding_flow.make_turn("turn on the shelf lamp", voice=False)

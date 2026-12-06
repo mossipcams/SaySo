@@ -475,8 +475,12 @@ class SaySoConversationEntity(
             trace.close(span, success=trace.success is not False)
             self._runtime.tracer.async_finish(trace)
 
-    def _prune(self, entries: dict[str, float], now: float) -> None:
-        for key in [key for key, expires in entries.items() if expires <= now]:
+    def _prune(self, entries: dict[str, float] | dict[str, _Held], now: float) -> None:
+        for key in [
+            key
+            for key, entry in entries.items()
+            if (entry.expires if isinstance(entry, _Held) else entry) <= now
+        ]:
             del entries[key]
 
     def _retry_window(
