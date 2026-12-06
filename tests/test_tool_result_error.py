@@ -7,7 +7,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import voluptuous as vol
 from homeassistant.components import conversation
-from homeassistant.helpers import llm
+from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
+from homeassistant.helpers import entity_registry as er, llm
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -75,6 +76,9 @@ def test_old_shape_success_dict_is_not_failed() -> None:
 async def error_flag_turn(hass: HomeAssistant):
     assert await async_setup_component(hass, "homeassistant", {})
     assert await async_setup_component(hass, "conversation", {})
+    entry = er.async_get(hass).async_get_or_create("light", "test", "hall_lamp")
+    hass.states.async_set(entry.entity_id, "off", {"friendly_name": "Hall Lamp"})
+    async_expose_entity(hass, conversation.DOMAIN, entry.entity_id, True)
     tool = _HassTurnOn()
     api = SimpleNamespace(tools=[tool], async_call_tool=AsyncMock())
     turn = _Turn(

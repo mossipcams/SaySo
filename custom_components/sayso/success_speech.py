@@ -110,9 +110,20 @@ def _set_temperature(args: Mapping[str, Any], data: Mapping[str, Any]) -> str | 
 
 def _set_volume(args: Mapping[str, Any], data: Mapping[str, Any]) -> str | None:
     level = args.get("volume_level")
-    if not _targets_succeeded(data) or not _is_int(level):
+    if not _targets_succeeded(data):
         return None
-    return f"Volume at {level}."
+    percent = _volume_percent(level)
+    if percent is None:
+        return None
+    return f"Volume at {percent}."
+
+
+def _volume_percent(value: Any) -> int | None:
+    if _is_int(value):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and 0.0 <= value <= 1.0:
+        return round(value * 100)
+    return None
 
 
 def _set_brightness(args: Mapping[str, Any], data: Mapping[str, Any]) -> str | None:

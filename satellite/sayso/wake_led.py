@@ -17,6 +17,11 @@ EV_LED = 0x11
 LED_MUTE = 0x07
 FLASHES = 2
 FLASH_HALF_PERIOD_S = 0.15
+THINKING_CAP_S = 30.0
+
+_blink_lock = threading.Lock()
+_blink_stop: threading.Event | None = None
+_blink_thread: threading.Thread | None = None
 
 _EVENT = struct.Struct("llHHi")
 
@@ -47,3 +52,59 @@ def _flash() -> None:
 
 def flash() -> None:
     threading.Thread(target=_flash, daemon=True).start()
+
+
+def _blink_loop(path: str, stop: threading.Event) -> None:
+    global _blink_stop, _blink_thread
+    deadline = time.monotonic() + THINKING_CAP_S
+    try:
+        with open(path, "wb", buffering=0) as device:
+            while not stop.is_set() and time.monotonic() < deadline:
+                device.write(_led_frame(1))
+                if stop.wait(FLASH_HALF_PERIOD_S):
+                    break
+                device.write(_led_frame(0))
+                if stop.wait(FLASH_HALF_PERIOD_S):
+                    break
+            device.write(_led_frame(0))
+    except OSError as exc:
+        _LOGGER.debug("eMeet mute LED thinking blink skipped: %s", exc)
+    with _blink_lock:
+        if _blink_stop is stop or _blink_thread is threading.current_thread():
+            _blink_stop = None
+            _blink_thread = None
+
+
+def start_thinking() -> None:
+    global _blink_stop, _blink_thread
+    with _blink_lock:
+        if _blink_stop is not None:
+            return
+        previous = _blink_thread
+    if previous is not None:
+        previous.join(timeout=1.0)
+    with _blink_lock:
+        if _blink_stop is not None:
+            return
+        matches = sorted(glob.glob(LED_GLOB))
+        if not matches:
+            _LOGGER.debug("No eMeet mute LED found; skipping thinking blink")
+            return
+        stop = threading.Event()
+        thread = threading.Thread(
+            target=_blink_loop,
+            args=(os.path.join(INPUT_DIR, os.path.basename(matches[0])), stop),
+            daemon=True,
+        )
+        _blink_stop = stop
+        _blink_thread = thread
+        thread.start()
+
+
+def stop_thinking() -> None:
+    global _blink_stop
+    with _blink_lock:
+        stop = _blink_stop
+        _blink_stop = None
+        if stop is not None:
+            stop.set()
