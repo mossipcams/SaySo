@@ -34,10 +34,20 @@ from custom_components.sayso.schema import CompiledToolSchema
 from custom_components.sayso.tracing import ErrorType, Stage, TraceContext
 
 
+def _add_exposed_entity(
+    hass: HomeAssistant, domain: str, object_id: str, name: str
+) -> None:
+    entry = er.async_get(hass).async_get_or_create(domain, "test", object_id)
+    hass.states.async_set(entry.entity_id, "off", {"friendly_name": name})
+    async_expose_entity(hass, conversation.DOMAIN, entry.entity_id, True)
+
+
 @pytest.fixture
 async def failure_turn(hass: HomeAssistant):
     assert await async_setup_component(hass, "homeassistant", {})
     assert await async_setup_component(hass, "conversation", {})
+    _add_exposed_entity(hass, "light", "hall_lamp", "Hall Lamp")
+    _add_exposed_entity(hass, "media_player", "living_room_tv", "Living Room TV")
     tool = SimpleNamespace(
         name="HassTurnOn",
         parameters=vol.Schema(
@@ -117,7 +127,7 @@ def _assert_reply(result, turn, speech, stage, error_type):
             "HassTurnOn",
             {"name": "Hall Lamp"},
             "NAME",
-            "turn on the light",
+            "turn on the hall light",
             "Sorry, I didn't understand that.",
         ),
         (
@@ -131,28 +141,28 @@ def _assert_reply(result, turn, speech, stage, error_type):
             "HassMediaPause",
             {"name": "Living Room TV", "domain": "media_player"},
             "STATE",
-            "pause the TV",
+            "pause the living room TV",
             "The Living Room TV isn't playing.",
         ),
         (
             "HassMediaUnpause",
             {"name": "Living Room TV", "domain": ["media_player"]},
             "STATE",
-            "resume the TV",
+            "resume the living room TV",
             "The Living Room TV isn't paused.",
         ),
         (
             "HassTurnOn",
             {"name": "Hall Lamp", "domain": "light"},
             "STATE",
-            "turn on the lamp",
+            "turn on the hall lamp",
             "I couldn't complete that action.",
         ),
         (
             "media_player__HassMediaPause",
             {"name": "Living Room TV"},
             "STATE",
-            "pause the TV",
+            "pause the living room TV",
             "The Living Room TV isn't playing.",
         ),
         (
@@ -166,7 +176,7 @@ def _assert_reply(result, turn, speech, stage, error_type):
             "media_player__HassMediaUnpause",
             {"name": "Living Room TV"},
             "STATE",
-            "resume the TV",
+            "resume the living room TV",
             "The Living Room TV isn't paused.",
         ),
         (
@@ -305,6 +315,7 @@ async def test_multiple_calls_keep_generic_speech(
 @pytest.mark.parametrize("exposed", [False, True])
 async def test_area_domain_respects_exposure(failure_turn, exposed):
     agent, turn, api = failure_turn
+    turn.user_input.text = "turn on the bedroom lights"
     area = ar.async_get(agent.hass).async_create("Bedroom")
     registry = er.async_get(agent.hass)
     entity = registry.async_get_or_create("light", "test", "bedroom")

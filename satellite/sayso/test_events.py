@@ -16,7 +16,6 @@ from satellite.sayso.wake.hook import SaySoExternalWakeHook
 class _EventType:
     VOICE_ASSISTANT_STT_END = 1
     VOICE_ASSISTANT_ERROR = 2
-    VOICE_ASSISTANT_RUN_START = 3
 
 
 class _LVAEvent:
@@ -484,3 +483,365 @@ def test_error_chime_does_not_steal_in_flight_tts_callback(
 
     tts_player.eof()
     wake_hook.rearm.assert_called_once_with()
+
+
+def _stub_thinking_led(monkeypatch: pytest.MonkeyPatch):
+    start = Mock()
+    stop = Mock()
+    monkeypatch.setattr(
+        "satellite.sayso.events.wake_led",
+        SimpleNamespace(flash=Mock(), start_thinking=start, stop_thinking=stop),
+    )
+    return start, stop
+
+
+def test_stt_end_with_text_starts_thinking_led(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    start, stop = _stub_thinking_led(monkeypatch)
+    protocol = _install_test_handlers(monkeypatch, sounds)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = SimpleNamespace(state=SimpleNamespace(tts_player=tts_player))
+
+    protocol.handle_voice_event(
+        satellite,
+        _EventType.VOICE_ASSISTANT_STT_END,
+        {"text": "turn on the lights"},
+    )
+
+    start.assert_called_once_with()
+    stop.assert_not_called()
+
+
+def test_stt_end_empty_stops_thinking_led(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    start, stop = _stub_thinking_led(monkeypatch)
+    protocol = _install_test_handlers(monkeypatch, sounds)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = SimpleNamespace(state=SimpleNamespace(tts_player=tts_player))
+
+    protocol.handle_voice_event(
+        satellite,
+        _EventType.VOICE_ASSISTANT_STT_END,
+        {"text": "   "},
+    )
+
+    start.assert_not_called()
+    stop.assert_called_once_with()
+
+
+def test_intent_end_stops_thinking_led(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    monkeypatch.setattr(_EventType, "VOICE_ASSISTANT_INTENT_END", 4, raising=False)
+    sounds = _sounds(tmp_path)
+    start, stop = _stub_thinking_led(monkeypatch)
+    protocol = _install_test_handlers(monkeypatch, sounds)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = SimpleNamespace(state=SimpleNamespace(tts_player=tts_player))
+
+    protocol.handle_voice_event(
+        satellite,
+        _EventType.VOICE_ASSISTANT_INTENT_END,
+        {"conversation_id": "conv-1"},
+    )
+
+    stop.assert_called_once_with()
+    start.assert_not_called()
+
+
+def test_voice_assistant_error_stops_thinking_led(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    start, stop = _stub_thinking_led(monkeypatch)
+    protocol = _install_test_handlers(monkeypatch, sounds)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = SimpleNamespace(state=SimpleNamespace(tts_player=tts_player))
+
+    protocol.handle_voice_event(
+        satellite, _EventType.VOICE_ASSISTANT_ERROR, {"code": "pipeline_error"}
+    )
+
+    stop.assert_called_once_with()
+    start.assert_not_called()
+
+
+def test_duplicate_wake_error_stops_thinking_led(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    start, stop = _stub_thinking_led(monkeypatch)
+    protocol = _install_test_handlers(monkeypatch, sounds)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = SimpleNamespace(state=SimpleNamespace(tts_player=tts_player))
+
+    protocol.handle_voice_event(
+        satellite,
+        _EventType.VOICE_ASSISTANT_ERROR,
+        {"code": "duplicate_wake_up_detected"},
+    )
+
+    stop.assert_called_once_with()
+    start.assert_not_called()
+    assert tts_player.play_calls == []
+
+
+class _RecordingTimer:
+    def __init__(self, interval, func, args=(), kwargs=None):
+        self.interval = interval
+        self.func = func
+        self.args = args
+        self.kwargs = kwargs or {}
+        self.daemon = False
+        self.started = False
+        self.cancelled = False
+
+    def start(self):
+        self.started = True
+
+    def cancel(self):
+        self.cancelled = True
+
+    def fire(self):
+        self.func(*self.args, **self.kwargs)
+
+
+def _install_failure_handlers(
+    monkeypatch: pytest.MonkeyPatch,
+    sounds: SoundsCfg,
+    wake_hook,
+):
+    timers: list[_RecordingTimer] = []
+
+    class _Timer(_RecordingTimer):
+        def __init__(self, interval, func, args=(), kwargs=None):
+            super().__init__(interval, func, args, kwargs)
+            timers.append(self)
+
+    model = ModuleType("aioesphomeapi.model")
+    model.VoiceAssistantEventType = _EventType
+    events = ModuleType("linux_voice_assistant.events")
+    events.LVAEvent = _LVAEvent
+    monkeypatch.setitem(sys.modules, "aioesphomeapi.model", model)
+    monkeypatch.setitem(sys.modules, "linux_voice_assistant.events", events)
+    monkeypatch.setattr("satellite.sayso.events.threading.Timer", _Timer)
+
+    from satellite.sayso.events import install_voice_handlers
+
+    protocol = type(
+        "VoiceSatelliteProtocol",
+        (),
+        {
+            "wakeup": Mock(),
+            "handle_voice_event": Mock(),
+            "_tts_finished": Mock(),
+            "stop": Mock(),
+        },
+    )
+    install_voice_handlers(protocol, sounds, wake_hook)
+    return protocol, timers
+
+
+def _failure_satellite(tts_player):
+    return SimpleNamespace(
+        state=SimpleNamespace(
+            muted=False,
+            tts_player=tts_player,
+        ),
+        _pipeline_active=False,
+        _timer_finished=False,
+        _timer_ring_start=None,
+        _is_streaming_audio=False,
+        duck=Mock(),
+        unduck=Mock(),
+        _emit=Mock(),
+        _start_audio_streaming=Mock(),
+        handle_audio=Mock(),
+        send_messages=Mock(),
+    )
+
+
+def _fail_stt_empty(protocol, satellite):
+    protocol.handle_voice_event(
+        satellite,
+        _EventType.VOICE_ASSISTANT_STT_END,
+        {"text": "   "},
+    )
+
+
+def test_stop_invalidates_pending_failure_token(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    wake_hook = MagicMock()
+    protocol, timers = _install_failure_handlers(monkeypatch, sounds, wake_hook)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = _failure_satellite(tts_player)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    _fail_stt_empty(protocol, satellite)
+    assert len(timers) == 1
+
+    protocol.stop(satellite)
+    assert wake_hook.rearm.call_count == 1
+
+    timers[0].fire()
+
+    assert wake_hook.rearm.call_count == 1
+    assert satellite.send_messages.call_count == 0
+
+
+def test_dropped_chime_callback_watchdog_runs_step_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    wake_hook = MagicMock()
+    protocol, timers = _install_failure_handlers(monkeypatch, sounds, wake_hook)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = _failure_satellite(tts_player)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    _fail_stt_empty(protocol, satellite)
+
+    assert tts_player._done_callback is not None
+
+    timers[0].fire()
+    timers[0].fire()
+
+    wake_hook.rearm.assert_called_once_with()
+    assert timers[0].cancelled is True
+    assert satellite.send_messages.call_count == 0
+
+
+def test_normal_chime_path_acts_once_and_late_watchdog_noops(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    wake_hook = MagicMock()
+    protocol, timers = _install_failure_handlers(monkeypatch, sounds, wake_hook)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = _failure_satellite(tts_player)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    _fail_stt_empty(protocol, satellite)
+
+    watchdog = timers[0]
+    tts_player.eof()
+
+    wake_hook.rearm.assert_called_once_with()
+    assert satellite._pipeline_active is True
+    assert watchdog.cancelled is True
+
+    watchdog.fire()
+
+    wake_hook.rearm.assert_called_once_with()
+
+
+def test_newer_run_blocks_watchdog(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    wake_hook = MagicMock()
+    protocol, timers = _install_failure_handlers(monkeypatch, sounds, wake_hook)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = _failure_satellite(tts_player)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    _fail_stt_empty(protocol, satellite)
+    watchdog = timers[0]
+
+    satellite._pipeline_active = False
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    watchdog.fire()
+
+    wake_hook.rearm.assert_not_called()
+    assert satellite.send_messages.call_count == 0
+
+
+def test_stop_during_failure_chime_then_normal_reply_rearms(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    wake_hook = MagicMock()
+    protocol, timers = _install_failure_handlers(monkeypatch, sounds, wake_hook)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = _failure_satellite(tts_player)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    _fail_stt_empty(protocol, satellite)
+    assert satellite._chime_rearm_pending is True
+
+    protocol.stop(satellite)
+    assert satellite._chime_rearm_pending is False
+    assert wake_hook.rearm.call_count == 1
+
+    timers[0].fire()
+    assert wake_hook.rearm.call_count == 1
+
+    satellite._pipeline_active = False
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    protocol._tts_finished(satellite)
+    assert wake_hook.rearm.call_count == 2
+    assert satellite._chime_rearm_pending is False
+
+
+def test_failure_step_while_run_active_rearms_exactly_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    wake_hook = MagicMock()
+    protocol, timers = _install_failure_handlers(monkeypatch, sounds, wake_hook)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = _failure_satellite(tts_player)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    _fail_stt_empty(protocol, satellite)
+    assert satellite._pipeline_active is True
+
+    timers[0].fire()
+
+    assert satellite._chime_rearm_pending is False
+    assert timers[0].cancelled is True
+    wake_hook.rearm.assert_called_once_with()
+
+
+def test_fail_turn_does_not_touch_pipeline_active(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    wake_hook = MagicMock()
+    protocol, _ = _install_failure_handlers(monkeypatch, sounds, wake_hook)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = _failure_satellite(tts_player)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    assert satellite._pipeline_active is True
+
+    _fail_stt_empty(protocol, satellite)
+    assert satellite._pipeline_active is True
+
+
+def test_tts_finished_during_pending_chime_defers_rearm_to_step(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    wake_hook = MagicMock()
+    protocol, timers = _install_failure_handlers(monkeypatch, sounds, wake_hook)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = _failure_satellite(tts_player)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    _fail_stt_empty(protocol, satellite)
+    assert satellite._chime_rearm_pending is True
+
+    protocol._tts_finished(satellite)
+    wake_hook.rearm.assert_not_called()
+    assert satellite._chime_rearm_pending is True
+
+    timers[0].fire()
+    wake_hook.rearm.assert_called_once_with()
+    assert satellite._chime_rearm_pending is False

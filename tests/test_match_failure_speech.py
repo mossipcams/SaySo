@@ -208,6 +208,9 @@ async def test_execution_failure_path(
 ) -> None:
     await _setup(hass)
     ar.async_get(hass).async_create("Bedroom")
+    entity = er.async_get(hass).async_get_or_create("light", "test", "hall_lamp")
+    hass.states.async_set(entity.entity_id, "off", {"friendly_name": "Hall Lamp"})
+    async_expose_entity(hass, conversation.DOMAIN, entity.entity_id, True)
     tool = SimpleNamespace(
         name="HassTurnOn",
         parameters=vol.Schema(
@@ -232,7 +235,7 @@ async def test_execution_failure_path(
         agent_id="conversation.sayso",
         runtime=SimpleNamespace(),
         user_input=conversation.ConversationInput(
-            text="Turn on the bedroom lights",
+            text="Turn on the hall lamp in the bedroom",
             context=Context(),
             conversation_id=None,
             language="en",

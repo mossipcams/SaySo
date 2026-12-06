@@ -17,6 +17,7 @@ _LOGGER = logging.getLogger(__name__)
 _capture_counter = itertools.count()
 
 _DUPLICATE_WAKE_UP_CODE = "duplicate_wake_up_detected"
+_SAYSO_FAILURE_STEP_LOCK = threading.Lock()
 
 
 def _mark_playback_end(
@@ -91,6 +92,24 @@ def _schedule_chime_play(
         _chain_chime_play(player, path, done_callback)
         return
     loop.call_soon(_chain_chime_play, player, path, done_callback)
+
+
+def _run_failure_step(
+    satellite: Any,
+    token: object,
+    wake_hook: Any,
+    watchdog: Any,
+) -> None:
+    if token is not getattr(satellite, "_sayso_failure_token", None):
+        return
+    with _SAYSO_FAILURE_STEP_LOCK:
+        if getattr(satellite, "_sayso_failure_done", False):
+            return
+        satellite._sayso_failure_done = True
+        watchdog.cancel()
+    satellite._chime_rearm_pending = False
+    if wake_hook is not None:
+        wake_hook.rearm()
 
 
 def _event_type(source: Any, name: str) -> Any:
@@ -226,6 +245,8 @@ def install_voice_handlers(
         _LOGGER.debug("Detected wake word: %s", wake_word_phrase)
         trace.wake(wake_word_phrase)
         self._wake_word_phrase = wake_word_phrase
+        self._sayso_failure_token = None
+        self._chime_rearm_pending = False
 
         if wake_hook is not None:
             wake_hook.suspend()
@@ -359,13 +380,18 @@ def install_voice_handlers(
         trace.fail(stage, error)
         _finish_capture(self, transcript="", failed_reason=capture_reason)
         self._chime_rearm_pending = True
+        token = object()
+        self._sayso_failure_token = token
+        self._sayso_failure_done = False
 
-        def _done() -> None:
-            self._chime_rearm_pending = False
-            if wake_hook is not None:
-                wake_hook.rearm()
+        def _step() -> None:
+            _run_failure_step(self, token, wake_hook, watchdog)
 
-        _schedule_chime_play(self.state.tts_player, str(sounds.failure), _done)
+        watchdog = threading.Timer(PLAYBACK_HANDOFF_TIMEOUT_S, _step)
+        watchdog.daemon = True
+        _schedule_chime_play(self.state.tts_player, str(sounds.failure), _step)
+        if not getattr(self, "_sayso_failure_done", False):
+            watchdog.start()
 
     def handle_voice_event(
         self,
@@ -381,6 +407,7 @@ def install_voice_handlers(
             trace.upload_completed()
 
         if event_type == event_intent_end:
+            wake_led.stop_thinking()
             trace.set_conversation_id(data.get("conversation_id"))
         elif event_type in (event_tts_end, event_intent_progress):
             if getattr(self, "_tts_played", False):
@@ -392,14 +419,18 @@ def install_voice_handlers(
             if transcript.strip():
                 _LOGGER.debug("Playing acknowledgement sound after successful STT")
                 _finish_capture(self, transcript=transcript)
+                wake_led.start_thinking()
                 _schedule_chime_play(self.state.tts_player, str(sounds.wake), None)
             else:
                 _LOGGER.debug("Playing failure sound after empty STT transcript")
+                wake_led.stop_thinking()
                 _fail_turn(self, "stt", "stt_failed", "empty_transcript")
         elif event_type == event_error:
             if data.get("code") == _DUPLICATE_WAKE_UP_CODE:
+                wake_led.stop_thinking()
                 _LOGGER.debug("Wake race lost to another satellite; no failure sound")
                 return
+            wake_led.stop_thinking()
             _LOGGER.debug("Playing failure sound after voice pipeline error")
             _fail_turn(self, "pipeline", "pipeline_error", "pipeline_error")
 
@@ -419,6 +450,7 @@ def install_voice_handlers(
             "Koda check rejected the wake (score %.2f); aborting the run", score
         )
         self._sayso_wake_token = None
+        wake_led.stop_thinking()
         _cancel_vad_warmup(self)
         self._is_streaming_audio = False
         self._pipeline_active = False
@@ -441,6 +473,7 @@ def install_voice_handlers(
         player = getattr(self.state, "tts_player", None)
         if player is not None:
             player._sayso_last_playback_end = time.monotonic()
+        wake_led.stop_thinking()
         _cancel_vad_warmup(self)
         original_tts_finished(self, *args, **kwargs)
         trace.playback_completed()
@@ -452,6 +485,9 @@ def install_voice_handlers(
             wake_hook.rearm()
 
     def stop(self) -> None:
+        self._sayso_failure_token = None
+        self._chime_rearm_pending = False
+        wake_led.stop_thinking()
         _cancel_vad_warmup(self)
         original_stop(self)
         trace.fail("playback", "playback_interrupted")

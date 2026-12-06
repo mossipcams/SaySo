@@ -94,6 +94,13 @@ ERROR_MEDIA_NOT_PAUSED = "The {name} isn't paused."
 ERROR_TOOL_ITERATION_LIMIT = "I couldn't complete that action."
 ERROR_CANCELLED = "Okay."
 HELD_CALL_TTL = 300
+RETRY_WINDOW_TTL = 17.0
+DID_NOT_GET_THAT_REPLIES = frozenset(
+    {
+        "Sorry, I didn't catch that.",
+        "Sorry, I didn't understand that.",
+    }
+)
 HA_MATCH_FAILED_ERROR = "MatchFailedError"
 DOMAIN_PLURALS = {
     "light": "lights",

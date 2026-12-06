@@ -203,6 +203,19 @@ async def test_shared_alias_asks_and_executes_nothing(name_flow) -> None:
     assert result.continue_conversation is True
 
 
+async def test_text_shared_alias_asks_and_executes_nothing(name_flow) -> None:
+    call = ToolCall(id="call", name="HassTurnOn", arguments={"name": "Bench Lamp", "domain": ["switch"]})
+    turn = name_flow.make_turn("turn on the shared zorbo", voice=False)
+
+    result = await name_flow.answer(turn, [call])
+
+    name_flow.api.async_call_tool.assert_not_awaited()
+    held = name_flow.agent._held["name-resolver-conv"]
+    assert {e.name for e in held.options} == {"Bench Lamp", "Nook Lamp"}
+    assert _speech(result) == "The Bench Lamp or the Nook Lamp?"
+    assert result.continue_conversation is True
+
+
 async def test_shared_alias_three_owners_asks_naming_all(name_flow) -> None:
     hass = name_flow.agent.hass
     living_id = name_flow.living_id
@@ -232,9 +245,9 @@ async def test_shared_alias_three_owners_asks_naming_all(name_flow) -> None:
     assert result.continue_conversation is True
 
 
-async def test_non_voice_turn_unchanged(name_flow) -> None:
+async def test_text_grounded_name_executes(name_flow) -> None:
     call = ToolCall(id="call", name="HassTurnOn", arguments={"name": "Neighbor Lamp", "domain": ["switch"]})
-    turn = name_flow.make_turn("turn on the shared zorbo", voice=False)
+    turn = name_flow.make_turn("turn on the neighbor lamp", voice=False)
 
     result = await name_flow.answer(turn, [call])
 
