@@ -65,6 +65,24 @@ Tests: fresh-wake failure after an unanswered retry listen gets its own retry;
 retry-of-retry still closes the mic; expired entries pruned; the long answer
 resolves to the Shelf lamp; existing assertions unchanged.
 
+Status (slice 2): done. No per-turn "continued conversation" signal exists in
+HA 2026.8.3 (`ConversationInput` in conversation/models.py:23-38 carries only
+context/text/conversation_id/device_id/satellite_id; `PipelineConversationData`
+in assist_pipeline/pipeline.py is per-pipeline-run and never reaches the
+agent; the satellite reuses one conversation_id across wakes). So the window
+is bounded instead: `RETRY_WINDOW_TTL` is now 17.0 s = HA's
+`VoiceCommandSegmenter.timeout_seconds` (assist_pipeline/vad.py:85, the
+segmenter pipeline STT uses at pipeline.py:955) + 2 s margin, measured from
+when the failing result is returned, so an unanswered retry listen cannot
+reach a fresh wake's turn. `_retry_windows` and `_held` prune expired entries
+on insert (`_prune`). `_names_only` now accepts the option's area name and
+location filler words, so "the shelf lamp in the living room" resolves to the
+Shelf lamp; an answer that still does not resolve keeps the held call when it
+names an option, and a full new command that names an option still runs fresh
+(the held entry is popped on the fresh path). `tests/test_retry_listen.py`
+now swaps `custom_components.sayso.conversation.time` for a stub instead of
+patching the global `time` module.
+
 ## Verification (each slice)
 
 - `ruff check .`, `ruff format --check .` (no explicit paths)

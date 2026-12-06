@@ -109,6 +109,26 @@ NO_ANSWER = {
     "stop",
 }
 FILLER = {"the", "it", "that", "one", "please", "do", "thanks", "thank", "you"}
+LOCATION_FILLER = {
+    "in",
+    "on",
+    "at",
+    "by",
+    "near",
+    "room",
+    "house",
+    "home",
+    "side",
+    "inside",
+    "front",
+    "back",
+    "there",
+    "to",
+    "of",
+    "and",
+    "with",
+    "for",
+}
 
 
 async def async_setup_entry(
@@ -335,7 +355,9 @@ def _resolve_held_option(held: _Held, text: str) -> GroundingEntity | None:
 
 def _names_only(option: GroundingEntity, words: list[str]) -> bool:
     known = {word for label in (option.name, *option.aliases) for word in tokens(label)}
-    known |= FILLER | YES_ANSWER
+    if option.area:
+        known |= set(tokens(option.area))
+    known |= FILLER | YES_ANSWER | LOCATION_FILLER
     return all(
         any(word_ratio(word, label) >= 0.6 for label in known) for word in words
     )
@@ -453,6 +475,10 @@ class SaySoConversationEntity(
             trace.close(span, success=trace.success is not False)
             self._runtime.tracer.async_finish(trace)
 
+    def _prune(self, entries: dict[str, float], now: float) -> None:
+        for key in [key for key, expires in entries.items() if expires <= now]:
+            del entries[key]
+
     def _retry_window(
         self,
         chat_log: conversation.ChatLog,
@@ -463,6 +489,7 @@ class SaySoConversationEntity(
             self._retry_windows.pop(conversation_id, None)
             return result
         now = time.monotonic()
+        self._prune(self._retry_windows, now)
         expires = self._retry_windows.get(conversation_id)
         if expires is not None and now < expires:
             del self._retry_windows[conversation_id]
@@ -584,6 +611,12 @@ class SaySoConversationEntity(
                 )
                 return await self._async_run_tool_calls(turn, calls, confirmed=True)
 
+            option_words = {
+                word for option in held.options for word in tokens(option.name)
+            }
+            if option_words & set(words):
+                self._held[chat_log.conversation_id] = held
+
         try:
             result = await turn.complete(messages, tools=_tools_of(turn.active_schema))
         except SaySoError as err:
@@ -613,6 +646,8 @@ class SaySoConversationEntity(
                 stage=Stage.TOOL_PARSE,
                 error_type=ErrorType.UNAVAILABLE_TOOL,
             )
+        if not confirmed:
+            self._held.pop(chat_log.conversation_id, None)
 
         available_tools = build_tool_availability_names(chat_log.llm_api.tools)
         compiled_tools = tools_by_name(
@@ -630,6 +665,7 @@ class SaySoConversationEntity(
             parse_span = trace.open(Stage.TOOL_PARSE, calls=len(current))
 
             if not is_well_formed_batch(current):
+                self._held.pop(chat_log.conversation_id, None)
                 return turn.boundary_failure(
                     BoundaryFailureCode.INVALID_ARGUMENTS, phase
                 )
@@ -735,11 +771,13 @@ class SaySoConversationEntity(
                     parse_span.metadata["clarify"] = clar.speech
                     trace.close(parse_span, success=False)
                     if clar.options:
+                        now = time.monotonic()
+                        self._prune(self._held, now)
                         self._held[chat_log.conversation_id] = _Held(
                             [c for c, _ in validated],
                             i,
                             clar.options,
-                            time.monotonic() + HELD_CALL_TTL,
+                            now + HELD_CALL_TTL,
                         )
                     return turn.text(clar.speech)
                 validated = [(rc.call, rc.args) for rc in resolved]
@@ -749,11 +787,13 @@ class SaySoConversationEntity(
                         parse_span.metadata["clarify"] = clar.speech
                         trace.close(parse_span, success=False)
                         if clar.options:
+                            now = time.monotonic()
+                            self._prune(self._held, now)
                             self._held[chat_log.conversation_id] = _Held(
                                 [c for c, _ in validated],
                                 i,
                                 clar.options,
-                                time.monotonic() + HELD_CALL_TTL,
+                                now + HELD_CALL_TTL,
                             )
                         return turn.text(clar.speech)
             trace.close(parse_span)

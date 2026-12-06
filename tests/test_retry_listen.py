@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-import time
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 
@@ -20,6 +21,8 @@ from custom_components.sayso.const import (
     ERROR_NOT_UNDERSTOOD,
     ERROR_TOOL_ITERATION_LIMIT,
 )
+from custom_components.sayso import conversation as conversation_module
+from custom_components.sayso.conversation import SaySoConversationEntity
 from custom_components.sayso.exceptions import SaySoTimeoutError
 from custom_components.sayso.schema import clear_compile_cache
 from tests.test_conversation import (
@@ -385,7 +388,11 @@ async def test_failure_beyond_retry_window_continues(
 ) -> None:
     entry = await _create_entry(hass)
     clock = {"now": 1_000.0}
-    monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(
+        conversation_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock["now"]),
+    )
 
     with patch.object(
         LlamaCppClient,
@@ -404,14 +411,19 @@ async def test_failure_beyond_retry_window_continues(
     assert second.continue_conversation is True
 
 
-async def test_failure_within_retry_window_does_not_continue(
+async def test_failure_after_unanswered_retry_listen_continues(
     hass: HomeAssistant,
     mock_llama_client: None,
+    assist_light: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     entry = await _create_entry(hass)
     clock = {"now": 1_000.0}
-    monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(
+        conversation_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock["now"]),
+    )
 
     with patch.object(
         LlamaCppClient,
@@ -421,10 +433,78 @@ async def test_failure_within_retry_window_does_not_continue(
         first = await _converse(
             hass, entry, "Turn on the light", conversation_id="retry-conv"
         )
-        clock["now"] += 29.0
+        clock["now"] += 18.0
+        second = await _converse(
+            hass, entry, "Turn on the light", conversation_id="retry-conv"
+        )
+
+    assert first.continue_conversation is True
+    assert second.continue_conversation is True
+
+
+async def test_failure_within_retry_window_does_not_continue(
+    hass: HomeAssistant,
+    mock_llama_client: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = await _create_entry(hass)
+    clock = {"now": 1_000.0}
+    monkeypatch.setattr(
+        conversation_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock["now"]),
+    )
+
+    with patch.object(
+        LlamaCppClient,
+        "chat_completion",
+        new=AsyncMock(side_effect=SaySoTimeoutError("llama.cpp request timed out")),
+    ):
+        first = await _converse(
+            hass, entry, "Turn on the light", conversation_id="retry-conv"
+        )
+        clock["now"] += 15.0
         second = await _converse(
             hass, entry, "Turn on the light", conversation_id="retry-conv"
         )
 
     assert first.continue_conversation is True
     assert second.continue_conversation is False
+
+
+async def test_expired_retry_window_entries_are_pruned_on_insert(
+    hass: HomeAssistant,
+    mock_llama_client: None,
+    assist_light: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[SaySoConversationEntity] = []
+    original_init = SaySoConversationEntity.__init__
+
+    def tracking_init(self: SaySoConversationEntity, entry: Any) -> None:
+        original_init(self, entry)
+        created.append(self)
+
+    monkeypatch.setattr(SaySoConversationEntity, "__init__", tracking_init)
+    entry = await _create_entry(hass)
+    agent = created[-1]
+    clock = {"now": 1_000.0}
+    monkeypatch.setattr(
+        conversation_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock["now"]),
+    )
+    agent._retry_windows["stale-conv"] = 1_001.0
+
+    with patch.object(
+        LlamaCppClient,
+        "chat_completion",
+        new=AsyncMock(side_effect=SaySoTimeoutError("llama.cpp request timed out")),
+    ):
+        clock["now"] += 18.0
+        await _converse(
+            hass, entry, "Turn on the light", conversation_id="fresh-conv"
+        )
+
+    assert "stale-conv" not in agent._retry_windows
+    assert agent._retry_windows["fresh-conv"] == 1_035.0

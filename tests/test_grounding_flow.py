@@ -365,3 +365,65 @@ async def test_two_option_filler_answer_resolves_held(grounding_flow) -> None:
         "Shelf lamp"
     )
     assert _speech(result) == "Done."
+
+
+async def test_two_option_area_and_filler_answer_resolves_held(grounding_flow) -> None:
+    text = "turn on the corner or shelf lamp"
+    call = ToolCall(id="call", name="HassTurnOn", arguments={"name": "Lamp"})
+    await grounding_flow.answer(grounding_flow.make_turn(text), [call])
+    grounding_flow.api.async_call_tool.reset_mock()
+
+    result = await grounding_flow.answer(
+        grounding_flow.make_turn("the shelf lamp in the living room"), []
+    )
+
+    grounding_flow.engine.async_chat_completion.assert_not_awaited()
+    grounding_flow.api.async_call_tool.assert_awaited_once()
+    assert grounding_flow.api.async_call_tool.await_args.args[0].tool_args["name"] == (
+        "Shelf lamp"
+    )
+    assert _speech(result) == "Done."
+
+
+async def test_unresolved_answer_keeps_held(grounding_flow) -> None:
+    call = ToolCall(id="call", name="HassTurnOn", arguments={"name": "Shelf lamp"})
+    first = grounding_flow.make_turn("turn on the cornet lamp")
+    await grounding_flow.answer(first, [call])
+    held = grounding_flow.agent._held["grounding-conv"]
+    grounding_flow.api.async_call_tool.reset_mock()
+
+    second = grounding_flow.make_turn("the lamp on the table")
+    result = await grounding_flow.answer(
+        second,
+        model=ChatCompletionResult(content="Okay then.", tool_calls=[]),
+    )
+
+    grounding_flow.api.async_call_tool.assert_not_awaited()
+    assert grounding_flow.engine.async_chat_completion.await_count == 1
+    assert _speech(result) == "Okay then."
+    assert grounding_flow.agent._held["grounding-conv"] is held
+
+
+async def test_full_command_after_unresolved_answer_runs_fresh(grounding_flow) -> None:
+    call = ToolCall(id="call", name="HassTurnOn", arguments={"name": "Shelf lamp"})
+    first = grounding_flow.make_turn("turn on the cornet lamp")
+    await grounding_flow.answer(first, [call])
+    grounding_flow.api.async_call_tool.reset_mock()
+
+    second = grounding_flow.make_turn("the lamp on the table")
+    await grounding_flow.answer(
+        second,
+        model=ChatCompletionResult(content="Okay then.", tool_calls=[]),
+    )
+    assert "grounding-conv" in grounding_flow.agent._held
+
+    third = grounding_flow.make_turn("turn off the corner lamp")
+    fresh = ToolCall(id="fresh", name="HassTurnOn", arguments={"name": "Corner lamp"})
+    result = await grounding_flow.answer(third, [fresh])
+
+    grounding_flow.api.async_call_tool.assert_awaited_once()
+    assert grounding_flow.api.async_call_tool.await_args.args[0].tool_args["name"] == (
+        "Corner lamp"
+    )
+    assert _speech(result) == "Done."
+    assert "grounding-conv" not in grounding_flow.agent._held
