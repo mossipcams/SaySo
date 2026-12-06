@@ -733,7 +733,7 @@ def test_normal_chime_path_acts_once_and_late_watchdog_noops(
     tts_player.eof()
 
     wake_hook.rearm.assert_called_once_with()
-    assert satellite._pipeline_active is False
+    assert satellite._pipeline_active is True
     assert watchdog.cancelled is True
 
     watchdog.fire()
@@ -754,6 +754,7 @@ def test_newer_run_blocks_watchdog(
     _fail_stt_empty(protocol, satellite)
     watchdog = timers[0]
 
+    satellite._pipeline_active = False
     protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
     watchdog.fire()
 
@@ -761,3 +762,86 @@ def test_newer_run_blocks_watchdog(
     assert satellite.send_messages.call_count == 0
 
 
+def test_stop_during_failure_chime_then_normal_reply_rearms(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    wake_hook = MagicMock()
+    protocol, timers = _install_failure_handlers(monkeypatch, sounds, wake_hook)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = _failure_satellite(tts_player)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    _fail_stt_empty(protocol, satellite)
+    assert satellite._chime_rearm_pending is True
+
+    protocol.stop(satellite)
+    assert satellite._chime_rearm_pending is False
+    assert wake_hook.rearm.call_count == 1
+
+    timers[0].fire()
+    assert wake_hook.rearm.call_count == 1
+
+    satellite._pipeline_active = False
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    protocol._tts_finished(satellite)
+    assert wake_hook.rearm.call_count == 2
+    assert satellite._chime_rearm_pending is False
+
+
+def test_failure_step_while_run_active_rearms_exactly_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    wake_hook = MagicMock()
+    protocol, timers = _install_failure_handlers(monkeypatch, sounds, wake_hook)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = _failure_satellite(tts_player)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    _fail_stt_empty(protocol, satellite)
+    assert satellite._pipeline_active is True
+
+    timers[0].fire()
+
+    assert satellite._chime_rearm_pending is False
+    assert timers[0].cancelled is True
+    wake_hook.rearm.assert_called_once_with()
+
+
+def test_fail_turn_does_not_touch_pipeline_active(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    wake_hook = MagicMock()
+    protocol, _ = _install_failure_handlers(monkeypatch, sounds, wake_hook)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = _failure_satellite(tts_player)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    assert satellite._pipeline_active is True
+
+    _fail_stt_empty(protocol, satellite)
+    assert satellite._pipeline_active is True
+
+
+def test_tts_finished_during_pending_chime_defers_rearm_to_step(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    sounds = _sounds(tmp_path)
+    wake_hook = MagicMock()
+    protocol, timers = _install_failure_handlers(monkeypatch, sounds, wake_hook)
+    tts_player = _FakeMpvMediaPlayer()
+    satellite = _failure_satellite(tts_player)
+
+    protocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    _fail_stt_empty(protocol, satellite)
+    assert satellite._chime_rearm_pending is True
+
+    protocol._tts_finished(satellite)
+    wake_hook.rearm.assert_not_called()
+    assert satellite._chime_rearm_pending is True
+
+    timers[0].fire()
+    wake_hook.rearm.assert_called_once_with()
+    assert satellite._chime_rearm_pending is False

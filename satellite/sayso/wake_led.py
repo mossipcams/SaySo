@@ -70,13 +70,19 @@ def _blink_loop(path: str, stop: threading.Event) -> None:
     except OSError as exc:
         _LOGGER.debug("eMeet mute LED thinking blink skipped: %s", exc)
     with _blink_lock:
-        if _blink_stop is stop:
+        if _blink_stop is stop or _blink_thread is threading.current_thread():
             _blink_stop = None
             _blink_thread = None
 
 
 def start_thinking() -> None:
     global _blink_stop, _blink_thread
+    with _blink_lock:
+        if _blink_stop is not None:
+            return
+        previous = _blink_thread
+    if previous is not None:
+        previous.join(timeout=1.0)
     with _blink_lock:
         if _blink_stop is not None:
             return
@@ -96,10 +102,9 @@ def start_thinking() -> None:
 
 
 def stop_thinking() -> None:
-    global _blink_stop, _blink_thread
+    global _blink_stop
     with _blink_lock:
         stop = _blink_stop
         _blink_stop = None
-        _blink_thread = None
-    if stop is not None:
-        stop.set()
+        if stop is not None:
+            stop.set()

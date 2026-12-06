@@ -102,8 +102,6 @@ def _run_failure_step(
 ) -> None:
     if token is not getattr(satellite, "_sayso_failure_token", None):
         return
-    if getattr(satellite, "_pipeline_active", False):
-        return
     with _SAYSO_FAILURE_STEP_LOCK:
         if getattr(satellite, "_sayso_failure_done", False):
             return
@@ -248,6 +246,7 @@ def install_voice_handlers(
         trace.wake(wake_word_phrase)
         self._wake_word_phrase = wake_word_phrase
         self._sayso_failure_token = None
+        self._chime_rearm_pending = False
 
         if wake_hook is not None:
             wake_hook.suspend()
@@ -381,7 +380,6 @@ def install_voice_handlers(
         trace.fail(stage, error)
         _finish_capture(self, transcript="", failed_reason=capture_reason)
         self._chime_rearm_pending = True
-        self._pipeline_active = False
         token = object()
         self._sayso_failure_token = token
         self._sayso_failure_done = False
@@ -488,6 +486,7 @@ def install_voice_handlers(
 
     def stop(self) -> None:
         self._sayso_failure_token = None
+        self._chime_rearm_pending = False
         wake_led.stop_thinking()
         _cancel_vad_warmup(self)
         original_stop(self)

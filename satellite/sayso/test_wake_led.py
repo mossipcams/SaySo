@@ -95,6 +95,25 @@ def test_thinking_cap_ends_blinking_on_its_own(fake_led, monkeypatch):
     assert values[-1] == 0
 
 
+def test_start_after_stop_joins_previous_blink_thread(fake_led):
+    wake_led.start_thinking()
+    first = wake_led._blink_thread
+    assert first is not None
+
+    wake_led.stop_thinking()
+    wake_led.start_thinking()
+
+    second = wake_led._blink_thread
+    assert second is not None
+    assert second is not first
+    assert not first.is_alive()
+
+    wake_led.stop_thinking()
+    second.join(timeout=2.0)
+    assert not second.is_alive()
+    assert _led_values(fake_led.read_bytes())[-1] == 0
+
+
 def test_no_led_device_is_a_no_op(tmp_path, monkeypatch):
     empty = tmp_path / "empty"
     empty.mkdir()
