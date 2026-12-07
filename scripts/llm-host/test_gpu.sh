@@ -3,14 +3,16 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
-cat > "$tmp/bin/docker" <<'DOCKER'
-#!/usr/bin/env bash
+{
+  echo '#!/usr/bin/env bash'
+  cat <<'DOCKER'
 case $1 in
   exec) shift 2; exec "$@" ;;
   restart) echo restart >> "$GPU_RUN_DIR/docker.log"; exit "${GPU_TEST_RESTART_RC:-0}" ;;
   *) exit 1 ;;
 esac
 DOCKER
+} > "$tmp/bin/docker"
 printf '#!/bin/sh\necho "VRAM%%: stub"\n' > "$tmp/bin/rocm-smi"
 chmod +x "$tmp/bin/docker" "$tmp/bin/rocm-smi"
 : > "$tmp/docker.log"

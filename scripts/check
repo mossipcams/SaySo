@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+ruff check .
+ruff format --check .
+pytest tests evals/tests --ignore=tests/test_realistic_v3.py
+pytest -q -p no:homeassistant satellite/sayso

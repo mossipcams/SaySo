@@ -32,7 +32,8 @@ Keep (do not skip to “save time”):
   already checks outcomes
 - Metric scoring and the runnable offline eval path under `evals/`
 - Core/safety/follow-up coverage already represented in `evals/cases/`
-- The smoke suite (24 promotion cases) and the 530-case promotion suite (78 reviewed + 452 generated cases)
+- The smoke suite and the promotion suite (suite sizes are pinned by
+  `evals/tests/test_suite_counts.py`)
 
 Defer if they threaten the voice path:
 
@@ -70,13 +71,10 @@ Defer if they threaten the voice path:
   Evaluator tests live in `evals/tests/`.
 - Generated promotion cases (`evals/cases/realistic_generated.jsonl`)
   come from `evals/generate_realistic.py`. Change the generator and regenerate
-  instead of editing the file; `python -m evals.generate_realistic --check` must pass.
+  instead of editing the file; `python -m evals.generate_realistic --check` must pass
+  (enforced by `evals/tests/test_generated_cases_current.py`).
 - Python throughout. Extend the existing test suite: `tests/` and `evals/tests/`.
   Do not add another top-level `tests/` tree or a new test framework.
-- Do not commit `context.json`.
-- Give user-facing times in 12-hour US Central time (e.g. "5:30 PM CT"), not
-  UTC or 24-hour. Convert UTC log/server timestamps (CST = UTC-6, CDT = UTC-5);
-  raw UTC can stay inside commands and logs.
 
 ## Delegation
 
@@ -101,13 +99,14 @@ report, commit, push, open pull requests). That approval is per-request; it
 does not change the default, and silence or a delegate failure is not approval.
 
 When the user asks to create a PR, the selected delegate runs the repository's
-local verification gate (the CI steps: `ruff check .`, `ruff format --check .`,
-`pytest tests evals/tests --ignore=tests/test_realistic_v3.py`,
-`pytest -q satellite/sayso`), commits, pushes, and opens the PR with
+local verification gate (`scripts/check`, which mirrors the CI steps), commits,
+pushes, and opens the PR with
 `gh pr create`; the orchestrator reports the PR URL after reviewing the delta.
 After an explicit bypass, the frontier agent does that same PR path in-process.
 Delegates must not merge, rebase, force-push, or switch branches unless the
-user explicitly authorizes that behavior.
+user explicitly authorizes that behavior. `.claude/settings.json` denies
+Claude Code native subagents (`Agent`) and force-push, rebase, branch switch,
+`gh pr merge`, and `sed -i`.
 
 Every delegated task must be bounded by scope, acceptance criteria,
 verification, and stop conditions. The active agent must inspect the actual
@@ -115,10 +114,10 @@ delta, confirm scope, and independently accept or reject the result.
 
 ## No code comments
 
-Code must never contain comments. Do not add `#` comments or docstrings to
-`.py` files, and do not add `#` comments to `.sh` files — new or existing.
-Shebang lines on line 1 are the only allowed `#` line. If a change seems to
-need a comment, restructure the code or name it so the comment is unnecessary.
+No comments or docstrings in `.py` or `.sh` files; a shebang on line 1 is the
+only allowed `#` line. `tests/test_no_comments.py` enforces this. If a
+change seems to need a comment, restructure the code or name it so the
+comment is unnecessary.
 
 ## Architecture alignment
 
@@ -127,5 +126,6 @@ need a comment, restructure the code or name it so the comment is unnecessary.
 - Keep llama.cpp inference-only; model-generated tool calls must validate against current Home Assistant schemas before execution.
 - Keep the SaySo integration as the only bridge between model output and Home Assistant tools.
 - Keep the satellite as an optional thin overlay for local wake detection and edge audio; it must not perform language understanding, model inference, or actions.
+- The satellite import ban, the single HA tool-execution call site, and the single llama.cpp HTTP call site above are enforced by `tests/test_architecture_boundaries.py`.
 - Do not introduce a central SaySo server, broker, custom action protocol, or direct satellite-to-llama.cpp connection.
 - Update `ARCHITECTURE.md` only when ownership, runtime communication, trust boundaries, or an architectural invariant changes.
