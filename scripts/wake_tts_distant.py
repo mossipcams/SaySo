@@ -33,7 +33,6 @@ def edit(a: tuple[str, ...], b: tuple[str, ...]) -> int:
 
 
 def near_koda(phones: list[str], max_edit: int = 2) -> bool:
-    """True if any 3-5 phone span is within max_edit edits of K OW D AH."""
     return any(
         edit(tuple(phones[i : i + n]), KODA) <= max_edit
         for n in (3, 4, 5)
@@ -76,10 +75,14 @@ def main() -> int:
         epilog=EXAMPLES,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    ap.add_argument("words_dir", type=Path, help="dir of <hour>.words.json ASR word lists")
+    ap.add_argument(
+        "words_dir", type=Path, help="dir of <hour>.words.json ASR word lists"
+    )
     ap.add_argument("vits", type=Path, help="Piper VITS checkpoint (.pt)")
     ap.add_argument("out", type=Path)
-    ap.add_argument("--exclude", action="append", default=[], help="hour name to skip (holdout)")
+    ap.add_argument(
+        "--exclude", action="append", default=[], help="hour name to skip (holdout)"
+    )
     ap.add_argument("--n", type=int, default=25000)
     ap.add_argument("--seed", type=int, default=37)
     args = ap.parse_args()
@@ -90,7 +93,9 @@ def main() -> int:
     from livekit.wakeword.data.generate import synthesize_clips
 
     have = len(glob.glob(str(args.out / "clip_[0-9][0-9][0-9][0-9][0-9][0-9].wav")))
-    synthesize_clips(ph, args.out, args.n - have, vits_model_path=args.vits, start_index=have)
+    synthesize_clips(
+        ph, args.out, args.n - have, vits_model_path=args.vits, start_index=have
+    )
     return 0
 
 
