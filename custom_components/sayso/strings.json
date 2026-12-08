@@ -53,6 +53,7 @@
           "timeout": "Request timeout (seconds)",
           "llm_hass_api": "Home Assistant LLM API",
           "prompt": "System prompt",
+          "prompt_format": "Prompt format",
           "temperature": "Temperature",
           "max_output_tokens": "Maximum output tokens",
           "max_tool_iterations": "Maximum tool iterations",

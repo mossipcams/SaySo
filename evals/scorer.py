@@ -15,6 +15,18 @@ from evals.outcomes import (
     Turn,
 )
 
+
+def map_plain_tool_names(
+    calls: list[dict[str, Any]], tool_name_map: dict[str, str]
+) -> list[dict[str, Any]]:
+    return [
+        {
+            **call,
+            "name": tool_name_map.get(call["name"], call["name"]),
+        }
+        for call in calls
+    ]
+
 _CLARIFICATION_CUES = re.compile(
     r"\b(which|did you mean|do you mean|could you specify|can you specify|please specify|clarify)\b",
     re.I,

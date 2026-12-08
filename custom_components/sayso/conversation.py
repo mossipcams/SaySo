@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, override
 
 import voluptuous as vol
@@ -13,9 +13,15 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers import intent, llm
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import SaySoConfigEntry, SaySoRuntimeData
-from .area_context import AreaContext, apply_area_context, build_area_context
+from .area_context import (
+    AreaContext,
+    apply_area_context,
+    build_area_context,
+    render_area_context,
+)
 from .boundary import (
     action_metadata,
     apply_action_summary,
@@ -31,6 +37,9 @@ from .boundary import (
 )
 from .client import ChatCompletionResult, ToolCall
 from .const import (
+    CONF_PROMPT_FORMAT,
+    DEFAULT_PROMPT_FORMAT,
+    PROMPT_FORMAT_HOMELLM,
     DOMAIN,
     DOMAIN_PLURALS,
     ERROR_ACTION_FAILED,
@@ -59,6 +68,13 @@ from .exceptions import (
     SaySoTimeoutError,
 )
 from .history import model_history
+from .homellm_format import (
+    plain_name,
+    plain_to_namespaced,
+    plain_tool_specs,
+    render_system_prompt,
+    strip_tool_namespaces,
+)
 from .grounding import (
     Clarification,
     GroundingEntity,
@@ -96,6 +112,8 @@ from .transcript import (
 from .tracing import ErrorType, Stage, TraceContext
 
 _LOGGER = logging.getLogger(__name__)
+
+HOMELLM_TIME_FORMAT = "%I:%M %p on %A %B %d, %Y"
 
 YES_ANSWER = {"yes", "yeah", "yep", "yup", "sure", "correct", "ok", "okay"}
 NO_ANSWER = {
@@ -152,13 +170,61 @@ class _Turn:
     correction_used: bool = False
     area_context: AreaContext | None = None
     exposed_domains: frozenset[str] = frozenset()
+    prompt_format: str = DEFAULT_PROMPT_FORMAT
+    homellm_system: str = ""
 
     @property
     def messages(self) -> list[dict[str, Any]]:
         messages = model_history(_chat_log_to_messages(self.chat_log.content))
+        if self.prompt_format == PROMPT_FORMAT_HOMELLM:
+            return self._homellm_messages(messages)
         if self.area_context is None:
             return messages
         return apply_area_context(messages, self.area_context)
+
+    def _homellm_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        tools = self.complete_schema.tools if self.complete_schema is not None else ()
+        history: list[dict[str, Any]] = []
+        for message in messages:
+            if message["role"] == "system":
+                continue
+            if message["role"] == "tool":
+                message = {
+                    **message,
+                    "content": strip_tool_namespaces(message["content"], tools),
+                }
+            elif message["role"] == "assistant" and message.get("tool_calls"):
+                message = {
+                    **message,
+                    "tool_calls": [
+                        {
+                            **call,
+                            "function": {
+                                **call["function"],
+                                "name": plain_name(call["function"]["name"]),
+                            },
+                        }
+                        for call in message["tool_calls"]
+                    ],
+                }
+            history.append(message)
+        return [{"role": "system", "content": self.homellm_system}, *history]
+
+    def offered_tools(self, schema: CompiledToolSchema | None) -> Any:
+        if schema is None:
+            return None
+        if self.prompt_format == PROMPT_FORMAT_HOMELLM:
+            return plain_tool_specs(schema.tools)
+        return schema.tools
+
+    def offered_calls(self, tool_calls: list[ToolCall]) -> list[ToolCall]:
+        if self.prompt_format != PROMPT_FORMAT_HOMELLM or self.complete_schema is None:
+            return tool_calls
+        namespaced = plain_to_namespaced(self.complete_schema.tools)
+        return [
+            replace(call, name=namespaced.get(call.name, call.name))
+            for call in tool_calls
+        ]
 
     def error(
         self,
@@ -256,6 +322,7 @@ class _Turn:
                 tools=tools,
                 temperature=runtime.temperature,
                 max_tokens=runtime.max_output_tokens,
+                prompt_format=self.prompt_format,
             )
         except BaseException as err:
             trace.close(span, success=False)
@@ -463,6 +530,9 @@ class SaySoConversationEntity(
             user_input=user_input,
             chat_log=chat_log,
             trace=trace,
+            prompt_format=self._entry.options.get(
+                CONF_PROMPT_FORMAT, DEFAULT_PROMPT_FORMAT
+            ),
         )
         span = trace.open(Stage.SAYSO_REQUEST)
         try:
@@ -580,6 +650,13 @@ class SaySoConversationEntity(
                     self.hass, llm_context.assistant, state.entity_id
                 )
             )
+            if turn.prompt_format == PROMPT_FORMAT_HOMELLM:
+                turn.homellm_system = _homellm_system_prompt(
+                    self.hass,
+                    turn.user_input,
+                    llm_context.assistant,
+                    turn.area_context,
+                )
             messages = turn.messages
             span.metadata["domain_hint"] = domain_hint
             span.metadata["tools"] = (
@@ -622,7 +699,9 @@ class SaySoConversationEntity(
                 self._held[chat_log.conversation_id] = held
 
         try:
-            result = await turn.complete(messages, tools=_tools_of(turn.active_schema))
+            result = await turn.complete(
+                messages, tools=turn.offered_tools(turn.active_schema)
+            )
         except SaySoError as err:
             return turn.model_failure(err, BoundaryPhase.INITIAL)
 
@@ -667,6 +746,7 @@ class SaySoConversationEntity(
 
         while True:
             parse_span = trace.open(Stage.TOOL_PARSE, calls=len(current))
+            current = turn.offered_calls(current)
 
             if not is_well_formed_batch(current):
                 self._held.pop(chat_log.conversation_id, None)
@@ -708,7 +788,7 @@ class SaySoConversationEntity(
                             available_tools,
                             turn.complete_schema.fingerprint,
                         ),
-                        tools=turn.complete_schema.tools,
+                        tools=turn.offered_tools(turn.complete_schema),
                         correction=True,
                     )
                 except SaySoError as err:
@@ -835,7 +915,7 @@ class SaySoConversationEntity(
             phase = BoundaryPhase.FOLLOW_UP
             try:
                 follow_up = await turn.complete(
-                    turn.messages, tools=_tools_of(turn.active_schema)
+                    turn.messages, tools=turn.offered_tools(turn.active_schema)
                 )
             except SaySoError as err:
                 return turn.model_failure(err, phase, log_label="llama.cpp follow-up")
@@ -860,10 +940,26 @@ class SaySoConversationEntity(
             return turn.text(follow_up.content)
 
 
-def _tools_of(
-    schema: CompiledToolSchema | None,
-) -> tuple[dict[str, Any], ...] | None:
-    return schema.tools if schema is not None else None
+def _homellm_system_prompt(
+    hass: HomeAssistant,
+    user_input: conversation.ConversationInput,
+    assistant: str,
+    area_context: AreaContext | None,
+) -> str:
+    devices = [
+        {
+            "name": entity.name,
+            "aliases": entity.aliases,
+            "domain": entity.domain,
+            "area": entity.area,
+        }
+        for entity in _grounding_home(hass, user_input, assistant).entities
+    ]
+    return render_system_prompt(
+        devices,
+        dt_util.now().strftime(HOMELLM_TIME_FORMAT),
+        render_area_context(area_context),
+    )
 
 
 def area_id_for(

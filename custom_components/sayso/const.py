@@ -78,6 +78,11 @@ DEFAULT_TRACE_STORE_UTTERANCES = False
 DEFAULT_SYSTEM_PROMPT = """You are SaySo, a local Home Assistant voice agent.
 Use the available tools for home state queries and actions. Only claim an action succeeded when its tool result confirms success. Use names, areas, and context supplied by Home Assistant. If a request is ambiguous, ask one short question. Keep spoken responses brief. Do not describe tool calls."""
 
+CONF_PROMPT_FORMAT = "prompt_format"
+PROMPT_FORMAT_SAYSO = "sayso"
+PROMPT_FORMAT_HOMELLM = "homellm"
+DEFAULT_PROMPT_FORMAT = PROMPT_FORMAT_SAYSO
+
 ERROR_MODEL_UNAVAILABLE = "The local model is unavailable."
 ERROR_MODEL_NOT_LOADED = "The local model is not loaded."
 ERROR_REQUEST_TIMEOUT = "That request took too long."

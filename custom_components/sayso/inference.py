@@ -26,9 +26,11 @@ from .const import (
     CONF_BACKEND,
     DEFAULT_MAX_OUTPUT_TOKENS,
     DEFAULT_N_CTX,
+    DEFAULT_PROMPT_FORMAT,
     DEFAULT_TEMPERATURE,
     DEFAULT_TIMEOUT,
     MAX_DEFAULT_THREADS,
+    PROMPT_FORMAT_HOMELLM,
 )
 from .exceptions import (
     SaySoInvalidResponseError,
@@ -241,6 +243,7 @@ class SaySoInferenceEngine(Protocol):
         tools: list[dict[str, Any]] | None = None,
         temperature: float = DEFAULT_TEMPERATURE,
         max_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+        prompt_format: str = DEFAULT_PROMPT_FORMAT,
     ) -> ChatCompletionResult:
         pass
 
@@ -268,6 +271,7 @@ class ExternalEngine:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = DEFAULT_TEMPERATURE,
         max_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+        prompt_format: str = DEFAULT_PROMPT_FORMAT,
     ) -> ChatCompletionResult:
         return await self._client.chat_completion(
             messages,
@@ -346,14 +350,19 @@ class EmbeddedEngine:
         tools: list[dict[str, Any]] | None,
         temperature: float,
         max_tokens: int,
+        prompt_format: str,
     ) -> dict[str, Any]:
         assert self._llm is not None
+        homellm = prompt_format == PROMPT_FORMAT_HOMELLM
+        template_messages = _messages_for_embedded_template(
+            messages if homellm else tools_before_area_messages(messages, tools)
+        )
+        extra: dict[str, Any] = {"tools": tools} if homellm else {}
         raw = self._llm.create_chat_completion(
-            messages=_messages_for_embedded_template(
-                tools_before_area_messages(messages, tools)
-            ),
+            messages=template_messages,
             temperature=temperature,
             max_tokens=max_tokens,
+            **extra,
         )
         prompt_tokens = prompt_tokens_of(raw)
         reused = None
@@ -372,6 +381,7 @@ class EmbeddedEngine:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = DEFAULT_TEMPERATURE,
         max_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+        prompt_format: str = DEFAULT_PROMPT_FORMAT,
     ) -> ChatCompletionResult:
         if self._llm is None or self._executor is None:
             raise SaySoModelLoadError("The embedded model is not loaded")
@@ -386,6 +396,7 @@ class EmbeddedEngine:
                     tools,
                     temperature,
                     max_tokens,
+                    prompt_format,
                 ),
                 timeout=self._timeout,
             )

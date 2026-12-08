@@ -43,6 +43,7 @@ from .const import (
     CONF_N_CTX,
     CONF_N_THREADS,
     CONF_PROMPT,
+    CONF_PROMPT_FORMAT,
     CONF_TEMPERATURE,
     CONF_TIMEOUT,
     CONF_TRACE_MAX_INTERACTIONS,
@@ -53,6 +54,7 @@ from .const import (
     DEFAULT_MAX_TOOL_ITERATIONS,
     DEFAULT_MODEL_FILENAME,
     DEFAULT_N_CTX,
+    DEFAULT_PROMPT_FORMAT,
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_TEMPERATURE,
     DEFAULT_TIMEOUT,
@@ -62,6 +64,8 @@ from .const import (
     DOMAIN,
     EMBEDDED_MODELS,
     MAX_TRACE_INTERACTIONS,
+    PROMPT_FORMAT_HOMELLM,
+    PROMPT_FORMAT_SAYSO,
 )
 from .inference import default_thread_count, entry_backend
 from .model_store import list_local_models
@@ -106,10 +110,25 @@ def _number(minimum: float, maximum: float, step: float = 1) -> NumberSelector:
     )
 
 
+def _select(values: list[str], *, custom: bool = False) -> SelectSelector:
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=[SelectOptionDict(label=value, value=value) for value in values],
+            custom_value=custom,
+        )
+    )
+
+
 _OPTIONS: tuple[tuple[Any, str, Any, Any], ...] = (
     (vol.Required, CONF_TIMEOUT, DEFAULT_TIMEOUT, _number(1, 300)),
     (vol.Required, CONF_LLM_HASS_API, LLM_API_ASSIST, None),
     (vol.Optional, CONF_PROMPT, DEFAULT_SYSTEM_PROMPT, TemplateSelector()),
+    (
+        vol.Required,
+        CONF_PROMPT_FORMAT,
+        DEFAULT_PROMPT_FORMAT,
+        _select([PROMPT_FORMAT_SAYSO, PROMPT_FORMAT_HOMELLM]),
+    ),
     (vol.Required, CONF_TEMPERATURE, DEFAULT_TEMPERATURE, _number(0, 2, 0.1)),
     (
         vol.Required,
@@ -178,15 +197,6 @@ def _entry_title(base_url: str, model: str) -> str:
 
 def _suggest(options: dict[str, Any], key: str, default: Any = None) -> dict[str, Any]:
     return {"suggested_value": options.get(key, default)}
-
-
-def _select(values: list[str], *, custom: bool = False) -> SelectSelector:
-    return SelectSelector(
-        SelectSelectorConfig(
-            options=[SelectOptionDict(label=value, value=value) for value in values],
-            custom_value=custom,
-        )
-    )
 
 
 def _model_fields(
