@@ -76,6 +76,14 @@
       "unknown": "Unexpected error."
     }
   },
+  "selector": {
+    "prompt_format": {
+      "options": {
+        "sayso": "SaySo prompt",
+        "compact": "Compact device list"
+      }
+    }
+  },
   "services": {
     "get_trace": {
       "name": "Get trace",

@@ -27,7 +27,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--model", default="sayso")
     run.add_argument("--timeout", type=float, default=120.0)
     run.add_argument(
-        "--prompt-format", choices=("sayso", "homellm"), default="sayso"
+        "--prompt-format", choices=("sayso", "compact"), default="sayso"
     )
     return parser
 

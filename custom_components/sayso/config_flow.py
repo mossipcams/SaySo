@@ -64,7 +64,7 @@ from .const import (
     DOMAIN,
     EMBEDDED_MODELS,
     MAX_TRACE_INTERACTIONS,
-    PROMPT_FORMAT_HOMELLM,
+    PROMPT_FORMAT_COMPACT,
     PROMPT_FORMAT_SAYSO,
 )
 from .inference import default_thread_count, entry_backend
@@ -119,6 +119,15 @@ def _select(values: list[str], *, custom: bool = False) -> SelectSelector:
     )
 
 
+def _prompt_format_select() -> SelectSelector:
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=[PROMPT_FORMAT_SAYSO, PROMPT_FORMAT_COMPACT],
+            translation_key=CONF_PROMPT_FORMAT,
+        )
+    )
+
+
 _OPTIONS: tuple[tuple[Any, str, Any, Any], ...] = (
     (vol.Required, CONF_TIMEOUT, DEFAULT_TIMEOUT, _number(1, 300)),
     (vol.Required, CONF_LLM_HASS_API, LLM_API_ASSIST, None),
@@ -127,7 +136,7 @@ _OPTIONS: tuple[tuple[Any, str, Any, Any], ...] = (
         vol.Required,
         CONF_PROMPT_FORMAT,
         DEFAULT_PROMPT_FORMAT,
-        _select([PROMPT_FORMAT_SAYSO, PROMPT_FORMAT_HOMELLM]),
+        _prompt_format_select(),
     ),
     (vol.Required, CONF_TEMPERATURE, DEFAULT_TEMPERATURE, _number(0, 2, 0.1)),
     (

@@ -30,7 +30,7 @@ from .const import (
     DEFAULT_TEMPERATURE,
     DEFAULT_TIMEOUT,
     MAX_DEFAULT_THREADS,
-    PROMPT_FORMAT_HOMELLM,
+    PROMPT_FORMAT_COMPACT,
 )
 from .exceptions import (
     SaySoInvalidResponseError,
@@ -353,11 +353,11 @@ class EmbeddedEngine:
         prompt_format: str,
     ) -> dict[str, Any]:
         assert self._llm is not None
-        homellm = prompt_format == PROMPT_FORMAT_HOMELLM
+        compact = prompt_format == PROMPT_FORMAT_COMPACT
         template_messages = _messages_for_embedded_template(
-            messages if homellm else tools_before_area_messages(messages, tools)
+            messages if compact else tools_before_area_messages(messages, tools)
         )
-        extra: dict[str, Any] = {"tools": tools} if homellm else {}
+        extra: dict[str, Any] = {"tools": tools} if compact else {}
         raw = self._llm.create_chat_completion(
             messages=template_messages,
             temperature=temperature,

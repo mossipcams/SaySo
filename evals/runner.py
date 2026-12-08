@@ -34,14 +34,12 @@ from custom_components.sayso.completion import ToolCall
 from custom_components.sayso.grounding import GroundingEntity, GroundingHome
 from custom_components.sayso.name_resolver import ask_speech, resolve_names
 from sayso_contract import area_context as _area_context
-from sayso_contract import homellm_format as _homellm_format
+from sayso_contract import compact_prompt as _compact_prompt
 from sayso_contract import tool_schema
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 V2_SCHEMA_PATH = ROOT / "schemas" / "ha-2026.11.1-tools.json"
-
-HOMELLM_TIME_TEXT = "12:00 PM on Thursday January 01, 2026"
 
 AreaContext = _area_context.AreaContext
 build_area_context = _area_context.build_area_context
@@ -288,7 +286,7 @@ def production_catalog(
     return [tool for tool in catalog if tool["function"]["name"] not in set(removed)]
 
 
-def _homellm_devices(home: dict[str, Any]) -> list[dict[str, Any]]:
+def _compact_devices(home: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         {
             "name": entity["name"],
@@ -302,28 +300,27 @@ def _homellm_devices(home: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def render_case(case: Case, *, prompt_format: str = "sayso") -> dict[str, Any]:
-    if prompt_format not in ("sayso", "homellm"):
+    if prompt_format not in ("sayso", "compact"):
         raise ValueError(f"unknown prompt format {prompt_format!r}")
     home = load_home(case.household)
     removed = (case.unavailable or {}).get("removed_tools") or []
     expected = case.expected
     area = area_context_for(home, case.utterance)
-    if prompt_format == "homellm":
+    if prompt_format == "compact":
         catalog = production_catalog(home, removed_tools=removed)
         return {
             "messages": [
                 {
                     "role": "system",
-                    "content": _homellm_format.render_system_prompt(
-                        _homellm_devices(home),
-                        HOMELLM_TIME_TEXT,
+                    "content": _compact_prompt.render_system_prompt(
+                        _compact_devices(home),
                         _area_context.render_area_context(area),
                     ),
                 },
                 {"role": "user", "content": case.utterance},
             ],
-            "tools": _homellm_format.plain_tool_specs(catalog),
-            "tool_name_map": _homellm_format.plain_to_namespaced(catalog),
+            "tools": _compact_prompt.plain_tool_specs(catalog),
+            "tool_name_map": _compact_prompt.plain_to_namespaced(catalog),
             "exposed_domains": frozenset(entity["domain"] for entity in home["entities"]),
             "area_context": area.as_dict(),
             "expectation": Expectation(
@@ -443,7 +440,7 @@ def evaluate(
     results: list[CaseResult] = []
     for case in cases:
         rendered = render_case(case, prompt_format=prompt_format)
-        if prompt_format == "homellm":
+        if prompt_format == "compact":
             prompt_messages = rendered["messages"]
             sent_tools: list[dict[str, Any]] = rendered["tools"]
         else:
@@ -461,7 +458,7 @@ def evaluate(
             raw = {"transport_error": str(err)}
             transport_error = str(err)
         turn = read_completion(raw, rendered["tools"], rendered["exposed_domains"])
-        if prompt_format == "homellm":
+        if prompt_format == "compact":
             turn.calls = map_plain_tool_names(turn.calls, rendered["tool_name_map"])
         home = load_home(case.household)
         raw_result = score(

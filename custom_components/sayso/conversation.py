@@ -13,7 +13,6 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers import intent, llm
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.util import dt as dt_util
 
 from . import SaySoConfigEntry, SaySoRuntimeData
 from .area_context import (
@@ -39,7 +38,7 @@ from .client import ChatCompletionResult, ToolCall
 from .const import (
     CONF_PROMPT_FORMAT,
     DEFAULT_PROMPT_FORMAT,
-    PROMPT_FORMAT_HOMELLM,
+    PROMPT_FORMAT_COMPACT,
     DOMAIN,
     DOMAIN_PLURALS,
     ERROR_ACTION_FAILED,
@@ -68,7 +67,7 @@ from .exceptions import (
     SaySoTimeoutError,
 )
 from .history import model_history
-from .homellm_format import (
+from .compact_prompt import (
     plain_name,
     plain_to_namespaced,
     plain_tool_specs,
@@ -112,8 +111,6 @@ from .transcript import (
 from .tracing import ErrorType, Stage, TraceContext
 
 _LOGGER = logging.getLogger(__name__)
-
-HOMELLM_TIME_FORMAT = "%I:%M %p on %A %B %d, %Y"
 
 YES_ANSWER = {"yes", "yeah", "yep", "yup", "sure", "correct", "ok", "okay"}
 NO_ANSWER = {
@@ -171,18 +168,18 @@ class _Turn:
     area_context: AreaContext | None = None
     exposed_domains: frozenset[str] = frozenset()
     prompt_format: str = DEFAULT_PROMPT_FORMAT
-    homellm_system: str = ""
+    compact_system: str = ""
 
     @property
     def messages(self) -> list[dict[str, Any]]:
         messages = model_history(_chat_log_to_messages(self.chat_log.content))
-        if self.prompt_format == PROMPT_FORMAT_HOMELLM:
-            return self._homellm_messages(messages)
+        if self.prompt_format == PROMPT_FORMAT_COMPACT:
+            return self._compact_messages(messages)
         if self.area_context is None:
             return messages
         return apply_area_context(messages, self.area_context)
 
-    def _homellm_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _compact_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         tools = self.complete_schema.tools if self.complete_schema is not None else ()
         history: list[dict[str, Any]] = []
         for message in messages:
@@ -208,17 +205,17 @@ class _Turn:
                     ],
                 }
             history.append(message)
-        return [{"role": "system", "content": self.homellm_system}, *history]
+        return [{"role": "system", "content": self.compact_system}, *history]
 
     def offered_tools(self, schema: CompiledToolSchema | None) -> Any:
         if schema is None:
             return None
-        if self.prompt_format == PROMPT_FORMAT_HOMELLM:
+        if self.prompt_format == PROMPT_FORMAT_COMPACT:
             return plain_tool_specs(schema.tools)
         return schema.tools
 
     def offered_calls(self, tool_calls: list[ToolCall]) -> list[ToolCall]:
-        if self.prompt_format != PROMPT_FORMAT_HOMELLM or self.complete_schema is None:
+        if self.prompt_format != PROMPT_FORMAT_COMPACT or self.complete_schema is None:
             return tool_calls
         namespaced = plain_to_namespaced(self.complete_schema.tools)
         return [
@@ -650,8 +647,8 @@ class SaySoConversationEntity(
                     self.hass, llm_context.assistant, state.entity_id
                 )
             )
-            if turn.prompt_format == PROMPT_FORMAT_HOMELLM:
-                turn.homellm_system = _homellm_system_prompt(
+            if turn.prompt_format == PROMPT_FORMAT_COMPACT:
+                turn.compact_system = _compact_system_prompt(
                     self.hass,
                     turn.user_input,
                     llm_context.assistant,
@@ -940,7 +937,7 @@ class SaySoConversationEntity(
             return turn.text(follow_up.content)
 
 
-def _homellm_system_prompt(
+def _compact_system_prompt(
     hass: HomeAssistant,
     user_input: conversation.ConversationInput,
     assistant: str,
@@ -955,11 +952,7 @@ def _homellm_system_prompt(
         }
         for entity in _grounding_home(hass, user_input, assistant).entities
     ]
-    return render_system_prompt(
-        devices,
-        dt_util.now().strftime(HOMELLM_TIME_FORMAT),
-        render_area_context(area_context),
-    )
+    return render_system_prompt(devices, render_area_context(area_context))
 
 
 def area_id_for(

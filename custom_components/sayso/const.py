@@ -80,7 +80,7 @@ Use the available tools for home state queries and actions. Only claim an action
 
 CONF_PROMPT_FORMAT = "prompt_format"
 PROMPT_FORMAT_SAYSO = "sayso"
-PROMPT_FORMAT_HOMELLM = "homellm"
+PROMPT_FORMAT_COMPACT = "compact"
 DEFAULT_PROMPT_FORMAT = PROMPT_FORMAT_SAYSO
 
 ERROR_MODEL_UNAVAILABLE = "The local model is unavailable."

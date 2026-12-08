@@ -13,12 +13,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import intent, llm
 
 from custom_components.sayso.client import ChatCompletionResult, LlamaCppClient, ToolCall
-from custom_components.sayso.const import CONF_PROMPT_FORMAT, PROMPT_FORMAT_HOMELLM
+from custom_components.sayso.compact_prompt import plain_tool_specs
+from custom_components.sayso.const import CONF_PROMPT_FORMAT, PROMPT_FORMAT_COMPACT
 from custom_components.sayso.diagnostics import (
     async_get_config_entry_diagnostics,
     clear_boundary_diagnostics,
 )
-from custom_components.sayso.homellm_format import plain_tool_specs
 from custom_components.sayso.inference import EmbeddedEngine
 from tests.test_conversation import (
     _ORIGINAL_PROVIDE_LLM_DATA,
@@ -30,18 +30,18 @@ from tests.test_conversation import (
 )
 from tests.test_inference import _completion
 
-_HOMELLM_SYSTEM = "\n".join(
+_COMPACT_SYSTEM = "\n".join(
     [
-        "You are 'Al', a helpful AI Assistant that controls the devices in a house. "
-        "Complete the following task as instructed with the information provided only.",
+        "You are SaySo, a voice assistant that controls the devices in this home.",
+        "Use a tool for every action and for every question about a device's current state.",
+        "Use device and area names exactly as listed. If a request could mean more than one listed device, ask which one.",
         "Devices:",
-        "light.living_room 'Living Room' = unknown",
-        "The current time and date is 12:00 PM on Thursday January 01, 2026",
+        "## No area",
+        "- Living Room (light)",
         "Area context:",
         "satellite_area: none",
         "target_area: none",
         "target_area_source: none",
-        "User instruction:",
     ]
 )
 
@@ -82,21 +82,21 @@ async def _namespace_intent_tools(
     ]
 
 
-async def _enable_homellm(hass: HomeAssistant, entry: Any) -> None:
+async def _enable_compact(hass: HomeAssistant, entry: Any) -> None:
     hass.config_entries.async_update_entry(
-        entry, options={**entry.options, CONF_PROMPT_FORMAT: PROMPT_FORMAT_HOMELLM}
+        entry, options={**entry.options, CONF_PROMPT_FORMAT: PROMPT_FORMAT_COMPACT}
     )
     await hass.async_block_till_done()
 
 
-async def test_homellm_system_prompt_renders_exposed_home(
+async def test_compact_system_prompt_renders_exposed_home(
     hass: HomeAssistant,
     mock_llama_client: None,
     assist_light: None,
     freeze_noon: None,
 ) -> None:
     entry = await _create_entry(hass)
-    await _enable_homellm(hass, entry)
+    await _enable_compact(hass, entry)
 
     with patch.object(
         LlamaCppClient,
@@ -111,19 +111,19 @@ async def test_homellm_system_prompt_renders_exposed_home(
         await _converse(hass, entry, "Is the living room light on?")
 
     messages = mock_chat.await_args.args[0]
-    assert messages[0] == {"role": "system", "content": _HOMELLM_SYSTEM}
+    assert messages[0] == {"role": "system", "content": _COMPACT_SYSTEM}
     assert [message["role"] for message in messages] == ["system", "user"]
     assert messages[-1]["content"] == "Is the living room light on?"
 
 
-async def test_homellm_offers_plain_tools_without_inlining(
+async def test_compact_offers_plain_tools_without_inlining(
     hass: HomeAssistant,
     mock_llama_client: None,
     assist_light: None,
     freeze_noon: None,
 ) -> None:
     entry = await _create_entry(hass)
-    await _enable_homellm(hass, entry)
+    await _enable_compact(hass, entry)
 
     with patch.object(
         conversation.ChatLog,
@@ -154,14 +154,14 @@ async def test_homellm_offers_plain_tools_without_inlining(
     assert "HassTurnOn" not in messages[0]["content"]
 
 
-async def test_homellm_plain_tool_call_maps_and_validates(
+async def test_compact_plain_tool_call_maps_and_validates(
     hass: HomeAssistant,
     mock_llama_client: None,
     assist_light: None,
     freeze_noon: None,
 ) -> None:
     entry = await _create_entry(hass)
-    await _enable_homellm(hass, entry)
+    await _enable_compact(hass, entry)
 
     with patch.object(
         conversation.ChatLog,
@@ -191,14 +191,14 @@ async def test_homellm_plain_tool_call_maps_and_validates(
     assert _speech(result) == "Done."
 
 
-async def test_homellm_unknown_plain_name_fails_closed(
+async def test_compact_unknown_plain_name_fails_closed(
     hass: HomeAssistant,
     mock_llama_client: None,
     assist_light: None,
     freeze_noon: None,
 ) -> None:
     entry = await _create_entry(hass)
-    await _enable_homellm(hass, entry)
+    await _enable_compact(hass, entry)
 
     with patch.object(
         LlamaCppClient,
@@ -232,14 +232,14 @@ async def test_homellm_unknown_plain_name_fails_closed(
     assert diagnostics["boundary"]["last"]["code"] == "unavailable_tool"
 
 
-async def test_homellm_follow_up_uses_plain_names(
+async def test_compact_follow_up_uses_plain_names(
     hass: HomeAssistant,
     mock_llama_client: None,
     assist_light: None,
     freeze_noon: None,
 ) -> None:
     entry = await _create_entry(hass)
-    await _enable_homellm(hass, entry)
+    await _enable_compact(hass, entry)
 
     with patch.object(
         conversation.ChatLog,
@@ -278,7 +278,7 @@ async def test_homellm_follow_up_uses_plain_names(
     assert _speech(result) == "The living room light is off."
 
 
-async def test_homellm_embedded_forwards_tools_without_inlining(
+async def test_compact_embedded_forwards_tools_without_inlining(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     engine = EmbeddedEngine(Path("/model.gguf"))
@@ -302,17 +302,17 @@ async def test_homellm_embedded_forwards_tools_without_inlining(
     try:
         result = await engine.async_chat_completion(
             [
-                {"role": "system", "content": _HOMELLM_SYSTEM},
+                {"role": "system", "content": _COMPACT_SYSTEM},
                 {"role": "user", "content": "Is the living room light on?"},
             ],
             tools=tools,
-            prompt_format=PROMPT_FORMAT_HOMELLM,
+            prompt_format=PROMPT_FORMAT_COMPACT,
         )
     finally:
         await engine.async_shutdown()
 
     kwargs = llm.create_chat_completion.call_args.kwargs
     assert kwargs["tools"] == tools
-    assert kwargs["messages"][0] == {"role": "system", "content": _HOMELLM_SYSTEM}
+    assert kwargs["messages"][0] == {"role": "system", "content": _COMPACT_SYSTEM}
     assert "List of tools" not in kwargs["messages"][0]["content"]
     assert result.content == "The living room light is off."
