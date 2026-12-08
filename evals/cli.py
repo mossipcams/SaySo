@@ -26,6 +26,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--model", default="sayso")
     run.add_argument("--timeout", type=float, default=120.0)
+    run.add_argument(
+        "--prompt-format", choices=("sayso", "compact"), default="sayso"
+    )
     return parser
 
 
@@ -61,7 +64,9 @@ def main(argv: list[str] | None = None) -> int:
         api_key=os.environ.get("LLAMA_API_KEY", ""),
     )
     raw_results: list = []
-    results = evaluate(cases, adapter, raw_results=raw_results)
+    results = evaluate(
+        cases, adapter, raw_results=raw_results, prompt_format=args.prompt_format
+    )
     dest = write_run(
         cases=cases, results=results, adapter=adapter, suite=args.suite, raw_results=raw_results
     )

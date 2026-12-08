@@ -53,6 +53,7 @@
           "timeout": "Request timeout (seconds)",
           "llm_hass_api": "Home Assistant LLM API",
           "prompt": "System prompt",
+          "prompt_format": "Prompt format",
           "temperature": "Temperature",
           "max_output_tokens": "Maximum output tokens",
           "max_tool_iterations": "Maximum tool iterations",
@@ -73,6 +74,14 @@
       "invalid_response": "llama.cpp returned an invalid response.",
       "model_not_found": "The selected model is not available on llama.cpp.",
       "unknown": "Unexpected error."
+    }
+  },
+  "selector": {
+    "prompt_format": {
+      "options": {
+        "sayso": "SaySo prompt",
+        "compact": "Compact device list"
+      }
     }
   },
   "services": {

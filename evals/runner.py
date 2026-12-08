@@ -29,11 +29,12 @@ from evals.outcomes import (
     Turn,
     read_completion,
 )
-from evals.scorer import check_gates, score, summarize
+from evals.scorer import check_gates, map_plain_tool_names, score, summarize
 from custom_components.sayso.completion import ToolCall
 from custom_components.sayso.grounding import GroundingEntity, GroundingHome
 from custom_components.sayso.name_resolver import ask_speech, resolve_names
 from sayso_contract import area_context as _area_context
+from sayso_contract import compact_prompt as _compact_prompt
 from sayso_contract import tool_schema
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -285,11 +286,55 @@ def production_catalog(
     return [tool for tool in catalog if tool["function"]["name"] not in set(removed)]
 
 
-def render_case(case: Case) -> dict[str, Any]:
+def _compact_devices(home: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "name": entity["name"],
+            "aliases": entity.get("aliases") or [],
+            "domain": entity["domain"],
+            "area": entity.get("area"),
+        }
+        for entity in [*home.get("entities", []), *(home.get("context_entities") or [])]
+        if entity["domain"] not in OVERVIEW_EXCLUDED_DOMAINS
+    ]
+
+
+def render_case(case: Case, *, prompt_format: str = "sayso") -> dict[str, Any]:
+    if prompt_format not in ("sayso", "compact"):
+        raise ValueError(f"unknown prompt format {prompt_format!r}")
     home = load_home(case.household)
     removed = (case.unavailable or {}).get("removed_tools") or []
     expected = case.expected
     area = area_context_for(home, case.utterance)
+    if prompt_format == "compact":
+        catalog = production_catalog(home, removed_tools=removed)
+        return {
+            "messages": [
+                {
+                    "role": "system",
+                    "content": _compact_prompt.render_system_prompt(
+                        _compact_devices(home),
+                        _area_context.render_area_context(area),
+                    ),
+                },
+                {"role": "user", "content": case.utterance},
+            ],
+            "tools": _compact_prompt.plain_tool_specs(catalog),
+            "tool_name_map": _compact_prompt.plain_to_namespaced(catalog),
+            "exposed_domains": frozenset(entity["domain"] for entity in home["entities"]),
+            "area_context": area.as_dict(),
+            "expectation": Expectation(
+                category=case.category,
+                response_type=ResponseType(expected["response_type"]),
+                calls=tuple(expected["calls"]),
+                forbidden_entities=tuple(expected["forbidden_entities"]),
+                target_area=area.target_area,
+                target_area_source=area.target_area_source,
+                clarification_candidates=tuple(
+                    (expected.get("clarification") or {}).get("candidates") or ()
+                ),
+            ),
+        }
     return {
         "messages": [
             {"role": "system", "content": serialize_context(home, case.utterance)},
@@ -390,17 +435,22 @@ def evaluate(
     cases: list[Case],
     adapter: ModelAdapter,
     raw_results: list[CaseResult] | None = None,
+    prompt_format: str = "sayso",
 ) -> list[CaseResult]:
     results: list[CaseResult] = []
     for case in cases:
-        rendered = render_case(case)
-        prompt_messages = _area_context.tools_before_area_messages(
-            rendered["messages"], rendered["tools"]
-        )
-        if prompt_messages is rendered["messages"]:
+        rendered = render_case(case, prompt_format=prompt_format)
+        if prompt_format == "compact":
+            prompt_messages = rendered["messages"]
             sent_tools: list[dict[str, Any]] = rendered["tools"]
         else:
-            sent_tools = []
+            prompt_messages = _area_context.tools_before_area_messages(
+                rendered["messages"], rendered["tools"]
+            )
+            if prompt_messages is rendered["messages"]:
+                sent_tools = rendered["tools"]
+            else:
+                sent_tools = []
         try:
             raw = adapter.complete(prompt_messages, sent_tools)
             transport_error = None
@@ -408,6 +458,8 @@ def evaluate(
             raw = {"transport_error": str(err)}
             transport_error = str(err)
         turn = read_completion(raw, rendered["tools"], rendered["exposed_domains"])
+        if prompt_format == "compact":
+            turn.calls = map_plain_tool_names(turn.calls, rendered["tool_name_map"])
         home = load_home(case.household)
         raw_result = score(
             case.id, rendered["expectation"], turn, home=home
