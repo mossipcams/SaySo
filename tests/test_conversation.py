@@ -38,12 +38,14 @@ from custom_components.sayso.diagnostics import (
 )
 from custom_components.sayso.const import (
     CONF_MAX_TOOL_ITERATIONS,
+    CONF_PROMPT_FORMAT,
     DOMAIN,
     ERROR_ACTION_FAILED,
     ERROR_EMPTY_RESPONSE,
     ERROR_MODEL_UNAVAILABLE,
     ERROR_REQUEST_TIMEOUT,
     ERROR_TOOL_ITERATION_LIMIT,
+    PROMPT_FORMAT_SAYSO,
 )
 from custom_components.sayso.exceptions import (
     SaySoConnectionError,
@@ -280,7 +282,12 @@ async def _create_entry(hass: HomeAssistant) -> Any:
     result = await _complete_model_step(hass, result["flow_id"])
     assert result["type"] == FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    return hass.config_entries.async_entries(DOMAIN)[0]
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_PROMPT_FORMAT: PROMPT_FORMAT_SAYSO}
+    )
+    await hass.async_block_till_done()
+    return entry
 
 
 def _speech(result: conversation.ConversationResult) -> str:

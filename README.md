@@ -11,8 +11,8 @@ SaySo has two independently deployable components: the Home Assistant conversati
 - No server, URL, port, or API key
 
 On first setup SaySo installs a prebuilt `llama-cpp-python` wheel and downloads
-**SaySo LFM v11** (`SaySo-LFM-v11-Q4_K_M.gguf`, 153 MB, an LFM2.5-230M
-fine-tune) into `/config/sayso/models/`. The download is checksum-verified.
+**SaySo LFM v20 350M** (`SaySo-LFM-v20-350M-Q4_K_M.gguf`, 219 MB) into
+`/config/sayso/models/`. The download is checksum-verified.
 The model stays in memory while SaySo is loaded and runs on a dedicated worker
 thread, off Home Assistant’s event loop.
 
@@ -46,7 +46,12 @@ scripts/verify_embedded_backend.sh
 
 First setup downloads a few hundred megabytes, so the entry may sit in
 "retrying" for a few minutes. To switch models, choose **Model** in the options
-(SaySo LFM v11 Q4_K_M is the default; v11 F16 and v7 F16 are also available).
+(SaySo LFM v20 350M Q4_K_M is the default; v11 Q4_K_M, v11 F16 and v7 F16 are
+also available). Each catalog model fixes its own prompt format: v20 always uses
+`compact`, and the older models always use `sayso`. The **Prompt format** option
+applies to models you supply yourself. Installs on the previous default (v11
+Q4_K_M) move to v20 with `compact` when the integration upgrades; an install that
+chose v11 F16 or v7 F16 keeps its model.
 Saving reloads the entry, which downloads the chosen file on first use. To use
 your own weights instead, drop a `.gguf` into `/config/sayso/models/`; it appears
 in the same **Model** list, or you can type its path.

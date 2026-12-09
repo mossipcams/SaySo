@@ -12,7 +12,11 @@ import pytest
 from custom_components.sayso.area_context import tools_before_area_messages
 from custom_components.sayso.client import ChatCompletionResult
 from custom_components.sayso.completion import prefix_hash
-from custom_components.sayso.const import BACKEND_EMBEDDED, BACKEND_EXTERNAL
+from custom_components.sayso.const import (
+    BACKEND_EMBEDDED,
+    BACKEND_EXTERNAL,
+    PROMPT_FORMAT_SAYSO,
+)
 from custom_components.sayso.exceptions import (
     SaySoInvalidResponseError,
     SaySoModelLoadError,
@@ -286,6 +290,7 @@ class TestEmbeddedEngine:
                     {"role": "user", "content": "turn on the lamp"},
                 ],
                 tools=[{"type": "function", "function": {"name": "HassTurnOn"}}],
+                prompt_format=PROMPT_FORMAT_SAYSO,
             )
         finally:
             await engine.async_shutdown()
@@ -723,7 +728,9 @@ class TestEmbeddedToolListLayout:
             {"role": "user", "content": "turn on the lamp"},
         ]
         try:
-            await engine.async_chat_completion(messages, tools=[_TURN_ON_TOOL])
+            await engine.async_chat_completion(
+                messages, tools=[_TURN_ON_TOOL], prompt_format=PROMPT_FORMAT_SAYSO
+            )
         finally:
             await engine.async_shutdown()
 
