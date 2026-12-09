@@ -32,16 +32,12 @@ from tests.test_inference import _completion
 
 _COMPACT_SYSTEM = "\n".join(
     [
-        "You are SaySo, a voice assistant that controls the devices in this home.",
-        "Use a tool for every action and for every question about a device's current state.",
-        "Use device and area names exactly as listed. If a request could mean more than one listed device, ask which one.",
+        "You are 'Al', a helpful AI Assistant that controls the devices in a house. "
+        "Complete the following task as instructed with the information provided only.",
         "Devices:",
-        "## No area",
-        "- Living Room (light)",
-        "Area context:",
-        "satellite_area: none",
-        "target_area: none",
-        "target_area_source: none",
+        "light.living_room 'Living Room' = unknown",
+        "The current time and date is 12:00 PM on Thursday January 01, 2026",
+        "User instruction:",
     ]
 )
 

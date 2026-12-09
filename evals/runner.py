@@ -38,6 +38,7 @@ from sayso_contract import compact_prompt as _compact_prompt
 from sayso_contract import tool_schema
 
 ROOT = Path(__file__).resolve().parents[1]
+PINNED_DATE_LINE = _compact_prompt.current_date_line(datetime(2026, 1, 1, 12, 0))
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 V2_SCHEMA_PATH = ROOT / "schemas" / "ha-2026.11.1-tools.json"
 
@@ -286,19 +287,6 @@ def production_catalog(
     return [tool for tool in catalog if tool["function"]["name"] not in set(removed)]
 
 
-def _compact_devices(home: dict[str, Any]) -> list[dict[str, Any]]:
-    return [
-        {
-            "name": entity["name"],
-            "aliases": entity.get("aliases") or [],
-            "domain": entity["domain"],
-            "area": entity.get("area"),
-        }
-        for entity in [*home.get("entities", []), *(home.get("context_entities") or [])]
-        if entity["domain"] not in OVERVIEW_EXCLUDED_DOMAINS
-    ]
-
-
 def render_case(case: Case, *, prompt_format: str = "sayso") -> dict[str, Any]:
     if prompt_format not in ("sayso", "compact"):
         raise ValueError(f"unknown prompt format {prompt_format!r}")
@@ -313,8 +301,7 @@ def render_case(case: Case, *, prompt_format: str = "sayso") -> dict[str, Any]:
                 {
                     "role": "system",
                     "content": _compact_prompt.render_system_prompt(
-                        _compact_devices(home),
-                        _area_context.render_area_context(area),
+                        home, PINNED_DATE_LINE
                     ),
                 },
                 {"role": "user", "content": case.utterance},

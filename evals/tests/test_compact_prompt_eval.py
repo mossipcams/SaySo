@@ -1,18 +1,42 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import pytest
+
 from evals.cases import Case, load_all_cases
 from evals.outcomes import Outcome, Turn
-from evals.runner import load_home, render_case
+from evals.runner import PINNED_DATE_LINE, load_home, render_case
 from evals.scorer import map_plain_tool_names, score
 
 CASE_ID = "realistic_eval_20260908_ordinary_01"
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "compact_goldens.jsonl"
+
+
+def _cases() -> dict[str, Case]:
+    return {case.id: case for case in load_all_cases()}
 
 
 def _case() -> Case:
-    for case in load_all_cases():
-        if case.id == CASE_ID:
-            return case
-    raise AssertionError(f"missing case {CASE_ID}")
+    return _cases()[CASE_ID]
+
+
+def _fixture_rows() -> list[dict]:
+    return [json.loads(line) for line in FIXTURE.read_text(encoding="utf-8").splitlines()]
+
+
+def test_pinned_date_line_is_sentence_format() -> None:
+    assert PINNED_DATE_LINE == (
+        "The current time and date is 12:00 PM on Thursday January 01, 2026"
+    )
+
+
+@pytest.mark.parametrize("row", _fixture_rows(), ids=lambda row: row["case_id"])
+def test_compact_render_matches_trained_fixture(row: dict) -> None:
+    rendered = render_case(_cases()[row["case_id"]], prompt_format="compact")
+    assert rendered["messages"] == row["messages"]
+    assert rendered["tools"] == row["tools"]
 
 
 def test_compact_render_shape() -> None:
@@ -21,18 +45,12 @@ def test_compact_render_shape() -> None:
     system = rendered["messages"][0]
     assert system["role"] == "system"
     content = system["content"]
-    assert content.startswith(
-        "You are SaySo, a voice assistant that controls the devices in this home."
-    )
+    assert content.startswith("You are 'Al', a helpful AI Assistant")
     assert "\nDevices:\n" in content
-    assert "\n- " in content
-    assert "Area context:" in content
-    assert "satellite_area:" in content
-    assert "User instruction:" not in content
-    assert "The current time and date" not in content
-    assert rendered["messages"][1:] == [
-        {"role": "user", "content": case.utterance}
-    ]
+    assert "Area context:" not in content
+    assert "satellite_area:" not in content
+    assert content.endswith(f"\n{PINNED_DATE_LINE}\nUser instruction:")
+    assert rendered["messages"][1:] == [{"role": "user", "content": case.utterance}]
 
 
 def test_compact_tools_are_plain_sorted_strict() -> None:

@@ -1,87 +1,65 @@
 from __future__ import annotations
 
 import importlib
+from datetime import datetime
 
-from custom_components.sayso.area_context import AreaContext, render_area_context
 from custom_components.sayso.compact_prompt import (
+    current_date_line,
     plain_name,
-    plain_to_namespaced,
     plain_tool_specs,
+    plain_to_namespaced,
     render_system_prompt,
     strip_tool_namespaces,
 )
 
-_INTRO = "\n".join(
-    [
-        "You are SaySo, a voice assistant that controls the devices in this home.",
-        "Use a tool for every action and for every question about a device's current state.",
-        "Use device and area names exactly as listed. If a request could mean more than one listed device, ask which one.",
-    ]
+_PERSONA = (
+    "You are 'Al', a helpful AI Assistant that controls the devices in a house. "
+    "Complete the following task as instructed with the information provided only."
 )
-_CONTEXT = render_area_context(AreaContext("Kitchen", "Kitchen", "satellite"))
-_HANDOFF_DEVICES = [
-    {"name": "Coffee Maker", "aliases": [], "domain": "switch", "area": "Kitchen"},
-    {
-        "name": "Kitchen Counter Lights",
-        "aliases": [],
-        "domain": "light",
-        "area": "Kitchen",
-    },
-    {
-        "name": "Living Room Fan",
-        "aliases": ["the fan", "ceiling fan"],
-        "domain": "fan",
-        "area": "Living Room",
-    },
-    {"name": "Hallway Light", "aliases": [], "domain": "light", "area": None},
-]
-_HANDOFF_EXPECTED = "\n".join(
-    [
-        _INTRO,
-        "Devices:",
-        "## Kitchen",
-        "- Kitchen Counter Lights (light)",
-        "- Coffee Maker (switch)",
-        "## Living Room",
-        "- Living Room Fan (fan), also called: ceiling fan, the fan",
-        "## No area",
-        "- Hallway Light (light)",
-        "Area context:",
-        "satellite_area: Kitchen",
-        "target_area: Kitchen",
-        "target_area_source: satellite",
+_DATE = "The current time and date is 12:00 PM on Thursday January 01, 2026"
+_HOME = {
+    "entities": [
+        {
+            "name": "Kitchen Counter Lights",
+            "domain": "light",
+            "area": "Kitchen",
+            "aliases": ["prep lights"],
+            "state": "on",
+            "attributes": {"brightness": 200, "friendly": "x"},
+        },
+        {"name": "Coffee Maker", "domain": "switch", "area": "Kitchen", "aliases": []},
+        {
+            "name": "Living Room Fan",
+            "domain": "fan",
+            "area": "Living Room",
+            "aliases": ["ceiling fan", "the fan"],
+        },
+        {
+            "name": "Hallway Light",
+            "domain": "light",
+            "area": None,
+            "aliases": [],
+            "attributes": {"brightness": 50},
+        },
+        {"name": "Welcome Back", "domain": "script", "area": None, "aliases": []},
     ]
-)
-_FIXTURE_DEVICES = [
-    {"name": "Living Room Fan", "aliases": [], "domain": "fan", "area": "Living Room"},
-    {
-        "name": "Jamie's Bedside Lamp",
-        "aliases": ["Jamie's lamp", "Bedside lamp"],
-        "domain": "light",
-        "area": "bedroom",
-    },
-    {"name": "Ceiling Fan", "aliases": [], "domain": "fan", "area": "bedroom"},
-    {"name": "Hallway Light", "aliases": [], "domain": "light", "area": None},
-    {"name": "lamp b", "aliases": [], "domain": "light", "area": "Living Room"},
-    {"name": "Lamp A", "aliases": [], "domain": "light", "area": "Living Room"},
-]
-_FIXTURE_EXPECTED = "\n".join(
+}
+_EXPECTED = "\n".join(
     [
-        _INTRO,
+        _PERSONA,
         "Devices:",
-        "## bedroom",
-        "- Ceiling Fan (fan)",
-        "- Jamie's Bedside Lamp (light), also called: Bedside lamp, Jamie's lamp",
-        "## Living Room",
-        "- Living Room Fan (fan)",
-        "- Lamp A (light)",
-        "- lamp b (light)",
-        "## No area",
-        "- Hallway Light (light)",
-        "Area context:",
-        "satellite_area: Kitchen",
-        "target_area: none",
-        "target_area_source: multiple",
+        "light.hallway_light 'Hallway Light' = unknown;50",
+        "script.welcome_back 'Welcome Back' = unknown",
+        "## Area: Kitchen",
+        "light.kitchen_counter_lights 'Kitchen Counter Lights' = on;200",
+        "light.kitchen_counter_lights 'prep lights' = on;200",
+        "switch.coffee_maker 'Coffee Maker' = unknown;",
+        "## Area: Living Room",
+        "fan.living_room_fan 'Living Room Fan' = unknown;",
+        "fan.living_room_fan 'ceiling fan' = unknown;",
+        "fan.living_room_fan 'the fan' = unknown;",
+        _DATE,
+        "User instruction:",
     ]
 )
 _TOOLS = [
@@ -112,24 +90,33 @@ _TOOLS = [
 ]
 
 
-def test_render_system_prompt_handoff_example() -> None:
-    assert render_system_prompt(_HANDOFF_DEVICES, _CONTEXT) == _HANDOFF_EXPECTED
+def test_render_system_prompt_matches_trained_layout() -> None:
+    assert render_system_prompt(_HOME, _DATE) == _EXPECTED
 
 
-def test_render_system_prompt_sorts_areas_domains_names_and_aliases() -> None:
-    rendered = render_system_prompt(
-        _FIXTURE_DEVICES, render_area_context(AreaContext("Kitchen", None, "multiple"))
+def test_render_system_prompt_empty_home_has_no_device_lines() -> None:
+    assert render_system_prompt({"entities": []}, _DATE) == "\n".join(
+        [_PERSONA, "Devices:", _DATE, "User instruction:"]
     )
-    assert rendered == _FIXTURE_EXPECTED
 
 
-def test_render_system_prompt_omits_no_area_heading_when_all_assigned() -> None:
-    devices = [
-        {"name": "Desk Lamp", "aliases": [], "domain": "light", "area": "Office"}
-    ]
-    rendered = render_system_prompt(devices, _CONTEXT)
-    assert "## No area" not in rendered
-    assert "## Office\n- Desk Lamp (light)\nArea context:" in rendered
+def test_render_system_prompt_has_no_area_context_block() -> None:
+    rendered = render_system_prompt(_HOME, _DATE)
+    assert "Area context" not in rendered
+    assert "also called" not in rendered
+
+
+def test_current_date_line_uses_sentence_format() -> None:
+    assert current_date_line(datetime(2026, 1, 1, 12, 0)) == _DATE
+    assert current_date_line(datetime(2026, 1, 1, 9, 5)) == (
+        "The current time and date is 09:05 AM on Thursday January 01, 2026"
+    )
+
+
+def test_plain_name_uses_text_after_last_separator() -> None:
+    assert plain_name("intent__HassTurnOn") == "HassTurnOn"
+    assert plain_name("GetLiveContext") == "GetLiveContext"
+    assert plain_name("a__b__c") == "c"
 
 
 def test_plain_tool_specs_sorted_and_strict() -> None:
@@ -150,6 +137,30 @@ def test_plain_tool_specs_sorted_and_strict() -> None:
     }
 
 
+def test_plain_tool_specs_keeps_only_offered_fields() -> None:
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "intent__HassTurnOn",
+            "description": None,
+            "parameters": {"type": "object"},
+            "extra": 1,
+        },
+        "other": True,
+    }
+    assert plain_tool_specs([tool]) == [
+        {
+            "type": "function",
+            "function": {
+                "name": "HassTurnOn",
+                "description": "",
+                "parameters": {"type": "object"},
+                "strict": True,
+            },
+        }
+    ]
+
+
 def test_plain_to_namespaced_mapping() -> None:
     mapping = plain_to_namespaced(_TOOLS)
     assert mapping == {
@@ -158,12 +169,6 @@ def test_plain_to_namespaced_mapping() -> None:
         "GetLiveContext": "GetLiveContext",
     }
     assert mapping.get("unknown_tool") is None
-
-
-def test_plain_name() -> None:
-    assert plain_name("intent__HassTurnOn") == "HassTurnOn"
-    assert plain_name("GetLiveContext") == "GetLiveContext"
-    assert plain_name("a__b__c") == "b__c"
 
 
 def test_strip_tool_namespaces() -> None:
@@ -184,7 +189,4 @@ def test_strip_tool_namespaces_leaves_unoffered_names_untouched() -> None:
 
 def test_sayso_contract_reexport_importable_without_ha() -> None:
     contract = importlib.import_module("sayso_contract")
-    assert (
-        contract.compact_prompt.render_system_prompt(_HANDOFF_DEVICES, _CONTEXT)
-        == _HANDOFF_EXPECTED
-    )
+    assert contract.compact_prompt.render_system_prompt(_HOME, _DATE) == _EXPECTED
