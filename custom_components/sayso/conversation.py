@@ -13,13 +13,13 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers import intent, llm
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import SaySoConfigEntry, SaySoRuntimeData
 from .area_context import (
     AreaContext,
     apply_area_context,
     build_area_context,
-    render_area_context,
 )
 from .boundary import (
     action_metadata,
@@ -68,6 +68,7 @@ from .exceptions import (
 )
 from .history import model_history
 from .compact_prompt import (
+    current_date_line,
     plain_name,
     plain_to_namespaced,
     plain_tool_specs,
@@ -652,7 +653,6 @@ class SaySoConversationEntity(
                     self.hass,
                     turn.user_input,
                     llm_context.assistant,
-                    turn.area_context,
                 )
             messages = turn.messages
             span.metadata["domain_hint"] = domain_hint
@@ -941,18 +941,19 @@ def _compact_system_prompt(
     hass: HomeAssistant,
     user_input: conversation.ConversationInput,
     assistant: str,
-    area_context: AreaContext | None,
 ) -> str:
-    devices = [
+    entities = [
         {
             "name": entity.name,
-            "aliases": entity.aliases,
+            "aliases": list(entity.aliases),
             "domain": entity.domain,
             "area": entity.area,
         }
         for entity in _grounding_home(hass, user_input, assistant).entities
     ]
-    return render_system_prompt(devices, render_area_context(area_context))
+    return render_system_prompt(
+        {"entities": entities}, current_date_line(dt_util.now())
+    )
 
 
 def area_id_for(

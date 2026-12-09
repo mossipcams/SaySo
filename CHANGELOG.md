@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+
+### Features
+
+* **prompt:** `compact` prompt format renders the home-llm prompt the model was trained on, byte-for-byte; the r2 device-list format and its area block are removed
+
 ## [1.23.0](https://github.com/mossipcams/SaySo/compare/1.22.1...1.23.0) (2026-12-03)
 
 
