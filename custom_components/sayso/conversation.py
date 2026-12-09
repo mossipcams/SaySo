@@ -36,7 +36,6 @@ from .boundary import (
 )
 from .client import ChatCompletionResult, ToolCall
 from .const import (
-    CONF_PROMPT_FORMAT,
     DEFAULT_PROMPT_FORMAT,
     PROMPT_FORMAT_COMPACT,
     DOMAIN,
@@ -57,6 +56,7 @@ from .const import (
     DID_NOT_GET_THAT_REPLIES,
     HELD_CALL_TTL,
     RETRY_WINDOW_TTL,
+    effective_prompt_format,
 )
 from .diagnostics import BoundaryFailureCode, BoundaryPhase
 from .exceptions import (
@@ -528,9 +528,7 @@ class SaySoConversationEntity(
             user_input=user_input,
             chat_log=chat_log,
             trace=trace,
-            prompt_format=self._entry.options.get(
-                CONF_PROMPT_FORMAT, DEFAULT_PROMPT_FORMAT
-            ),
+            prompt_format=effective_prompt_format(self._entry.options),
         )
         span = trace.open(Stage.SAYSO_REQUEST)
         try:

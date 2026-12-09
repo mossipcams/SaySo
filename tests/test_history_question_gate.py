@@ -10,6 +10,7 @@ import pytest
 from homeassistant.components import conversation
 from homeassistant.helpers import llm
 
+from custom_components.sayso.const import PROMPT_FORMAT_SAYSO
 from custom_components.sayso.conversation import _Turn
 from sayso_contract import history
 
@@ -215,6 +216,7 @@ def test_turn_messages_send_only_current_command_after_completed_action() -> Non
         user_input=None,
         chat_log=chat_log,
         trace=None,
+        prompt_format=PROMPT_FORMAT_SAYSO,
     )
 
     assert turn.messages == [

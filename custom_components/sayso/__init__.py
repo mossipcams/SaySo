@@ -38,6 +38,7 @@ from .const import (
     CONF_N_CTX,
     CONF_N_THREADS,
     CONF_PROMPT,
+    CONF_PROMPT_FORMAT,
     CONF_TEMPERATURE,
     CONF_TIMEOUT,
     CONF_TRACE_MAX_INTERACTIONS,
@@ -56,6 +57,8 @@ from .const import (
     DEFAULT_TRACE_STORE_UTTERANCES,
     DOMAIN,
     EMBEDDED_MODELS,
+    LEGACY_DEFAULT_MODEL_FILENAME,
+    PROMPT_FORMAT_COMPACT,
     SERVICE_GET_TRACE,
     SERVICE_LIST_TRACES,
 )
@@ -190,12 +193,29 @@ def _synced_embedded_options(entry: SaySoConfigEntry) -> dict[str, Any] | None:
     return {**options, CONF_MODEL: DEFAULT_MODEL_FILENAME}
 
 
+def _v20_default_options(entry: SaySoConfigEntry) -> dict[str, Any] | None:
+    options = entry.options
+    if (
+        entry_backend(entry) != BACKEND_EMBEDDED
+        or options.get(CONF_MODEL) != LEGACY_DEFAULT_MODEL_FILENAME
+    ):
+        return None
+    return {
+        **options,
+        CONF_MODEL: DEFAULT_MODEL_FILENAME,
+        CONF_PROMPT_FORMAT: PROMPT_FORMAT_COMPACT,
+    }
+
+
 async def async_migrate_entry(hass: HomeAssistant, entry: SaySoConfigEntry) -> bool:
     if entry.version > 1:
         return False
     if entry.minor_version < 2:
         options = _migrated_embedded_options(hass, entry) or dict(entry.options)
         hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+    if entry.minor_version < 3:
+        options = _v20_default_options(entry) or dict(entry.options)
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=3)
     return True
 
 

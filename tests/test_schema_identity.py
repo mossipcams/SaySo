@@ -15,7 +15,7 @@ from homeassistant.helpers import llm
 from pytest_homeassistant_custom_component.common import setup_test_component_platform
 
 from custom_components.sayso.client import ChatCompletionResult, LlamaCppClient, ToolCall
-from custom_components.sayso.const import DOMAIN
+from custom_components.sayso.const import CONF_PROMPT_FORMAT, DOMAIN, PROMPT_FORMAT_SAYSO
 from custom_components.sayso.diagnostics import (
     async_get_config_entry_diagnostics,
     clear_boundary_diagnostics,
@@ -131,7 +131,12 @@ async def _create_entry(hass: HomeAssistant) -> Any:
     result = await _complete_model_step(hass, result["flow_id"])
     assert result["type"] == FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    return hass.config_entries.async_entries(DOMAIN)[0]
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_PROMPT_FORMAT: PROMPT_FORMAT_SAYSO}
+    )
+    await hass.async_block_till_done()
+    return entry
 
 
 async def _converse(hass: HomeAssistant, entry: Any, text: str) -> conversation.ConversationResult:

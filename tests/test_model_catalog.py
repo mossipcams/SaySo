@@ -15,18 +15,24 @@ from custom_components.sayso import (
     _migrated_embedded_options,
     _synced_embedded_options,
 )
-from custom_components.sayso.config_flow import _model_fields
+from custom_components.sayso.config_flow import _default_embedded_options, _model_fields
 from custom_components.sayso.const import (
     BACKEND_EMBEDDED,
     CONF_BACKEND,
     CONF_MODEL_PATH,
     CONF_N_CTX,
     CONF_N_THREADS,
+    CONF_PROMPT_FORMAT,
     CONF_TIMEOUT,
     DEFAULT_MODEL_FILENAME,
     DEFAULT_MODEL_SHA256,
     DEFAULT_MODEL_URL,
+    DEFAULT_PROMPT_FORMAT,
     EMBEDDED_MODELS,
+    LEGACY_DEFAULT_MODEL_FILENAME,
+    PROMPT_FORMAT_COMPACT,
+    PROMPT_FORMAT_SAYSO,
+    effective_prompt_format,
 )
 
 RELEASE_PREFIX = "https://github.com/mossipcams/SaySo/releases/download/"
@@ -48,6 +54,68 @@ def _entry(data: dict[str, Any], options: dict[str, Any]) -> SimpleNamespace:
 def test_default_model_is_the_default_catalog_entry() -> None:
     assert EMBEDDED_MODELS[DEFAULT_MODEL_FILENAME].url == DEFAULT_MODEL_URL
     assert EMBEDDED_MODELS[DEFAULT_MODEL_FILENAME].sha256 == DEFAULT_MODEL_SHA256
+
+
+def test_default_is_v20_with_compact_prompt() -> None:
+    assert DEFAULT_MODEL_FILENAME == "SaySo-LFM-v20-350M-Q4_K_M.gguf"
+    assert DEFAULT_MODEL_URL == (
+        "https://github.com/mossipcams/SaySo/releases/download/model-v5/"
+        "SaySo-LFM-v20-350M-Q4_K_M.gguf"
+    )
+    assert DEFAULT_MODEL_SHA256 == (
+        "72afbfaf1ac11403d6ebb11e02bcc6425de7286096700763cdc036b5520ee841"
+    )
+    assert DEFAULT_PROMPT_FORMAT == PROMPT_FORMAT_COMPACT
+    assert EMBEDDED_MODELS[DEFAULT_MODEL_FILENAME].prompt_format == PROMPT_FORMAT_COMPACT
+
+
+def test_fresh_embedded_install_gets_v20_compact() -> None:
+    options = _default_embedded_options()
+
+    assert options[CONF_MODEL] == DEFAULT_MODEL_FILENAME
+    assert options[CONF_PROMPT_FORMAT] == PROMPT_FORMAT_COMPACT
+    assert effective_prompt_format(options) == PROMPT_FORMAT_COMPACT
+
+
+def test_previous_models_are_kept_in_catalog() -> None:
+    assert LEGACY_DEFAULT_MODEL_FILENAME in EMBEDDED_MODELS
+    assert "SaySo-LFM-v11-F16.gguf" in EMBEDDED_MODELS
+    assert "SaySo-LFM-v7-F16.gguf" in EMBEDDED_MODELS
+
+
+@pytest.mark.parametrize("stored", [PROMPT_FORMAT_SAYSO, PROMPT_FORMAT_COMPACT])
+def test_v20_is_always_prompted_with_compact(stored: str) -> None:
+    options = {CONF_MODEL: DEFAULT_MODEL_FILENAME, CONF_PROMPT_FORMAT: stored}
+
+    assert effective_prompt_format(options) == PROMPT_FORMAT_COMPACT
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [LEGACY_DEFAULT_MODEL_FILENAME, "SaySo-LFM-v11-F16.gguf", "SaySo-LFM-v7-F16.gguf"],
+)
+@pytest.mark.parametrize("stored", [PROMPT_FORMAT_SAYSO, PROMPT_FORMAT_COMPACT])
+def test_sayso_trained_models_are_always_prompted_with_sayso(
+    filename: str, stored: str
+) -> None:
+    options = {CONF_MODEL: filename, CONF_PROMPT_FORMAT: stored}
+
+    assert effective_prompt_format(options) == PROMPT_FORMAT_SAYSO
+
+
+def test_external_model_uses_stored_prompt_format() -> None:
+    assert (
+        effective_prompt_format({CONF_MODEL: "my-alias", CONF_PROMPT_FORMAT: PROMPT_FORMAT_SAYSO})
+        == PROMPT_FORMAT_SAYSO
+    )
+    assert (
+        effective_prompt_format({CONF_MODEL: "my-alias", CONF_PROMPT_FORMAT: PROMPT_FORMAT_COMPACT})
+        == PROMPT_FORMAT_COMPACT
+    )
+
+
+def test_missing_stored_prompt_format_defaults_to_compact() -> None:
+    assert effective_prompt_format({CONF_MODEL: "my-alias"}) == PROMPT_FORMAT_COMPACT
 
 
 @pytest.mark.parametrize("filename", list(EMBEDDED_MODELS))

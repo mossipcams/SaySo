@@ -1,4 +1,5 @@
-from typing import NamedTuple
+from collections.abc import Mapping
+from typing import Any, NamedTuple
 
 from homeassistant.const import CONF_LLM_HASS_API, CONF_MODEL, CONF_PROMPT
 
@@ -23,13 +24,20 @@ LLAMA_CPP_PACKAGE = "llama-cpp-python"
 LLAMA_CPP_VERSION = "0.3.38"
 LLAMA_CPP_WHEEL_INDEX = "https://abetlen.github.io/llama-cpp-python/whl/cpu"
 
+CONF_PROMPT_FORMAT = "prompt_format"
+PROMPT_FORMAT_SAYSO = "sayso"
+PROMPT_FORMAT_COMPACT = "compact"
+DEFAULT_PROMPT_FORMAT = PROMPT_FORMAT_COMPACT
+
+LEGACY_DEFAULT_MODEL_FILENAME = "SaySo-LFM-v11-Q4_K_M.gguf"
+
 DEFAULT_MODEL_URL = (
-    "https://github.com/mossipcams/SaySo/releases/download/model-v4/"
-    "SaySo-LFM-v11-Q4_K_M.gguf"
+    "https://github.com/mossipcams/SaySo/releases/download/model-v5/"
+    "SaySo-LFM-v20-350M-Q4_K_M.gguf"
 )
-DEFAULT_MODEL_FILENAME = "SaySo-LFM-v11-Q4_K_M.gguf"
+DEFAULT_MODEL_FILENAME = "SaySo-LFM-v20-350M-Q4_K_M.gguf"
 DEFAULT_MODEL_SHA256: str | None = (
-    "728cae4cf693498b9bd8ab128751848e8560ce75a061409703490e09f38fc972"
+    "72afbfaf1ac11403d6ebb11e02bcc6425de7286096700763cdc036b5520ee841"
 )
 
 
@@ -37,25 +45,44 @@ class EmbeddedModel(NamedTuple):
     label: str
     url: str
     sha256: str | None
+    prompt_format: str
 
 
 EMBEDDED_MODELS: dict[str, EmbeddedModel] = {
     DEFAULT_MODEL_FILENAME: EmbeddedModel(
-        "SaySo LFM v11 Q4_K_M (153 MB, default)",
+        "SaySo LFM v20 350M Q4_K_M (219 MB, default)",
         DEFAULT_MODEL_URL,
         DEFAULT_MODEL_SHA256,
+        PROMPT_FORMAT_COMPACT,
+    ),
+    LEGACY_DEFAULT_MODEL_FILENAME: EmbeddedModel(
+        "SaySo LFM v11 Q4_K_M (153 MB, previous)",
+        "https://github.com/mossipcams/SaySo/releases/download/model-v4/"
+        "SaySo-LFM-v11-Q4_K_M.gguf",
+        "728cae4cf693498b9bd8ab128751848e8560ce75a061409703490e09f38fc972",
+        PROMPT_FORMAT_SAYSO,
     ),
     "SaySo-LFM-v11-F16.gguf": EmbeddedModel(
         "SaySo LFM v11 F16 (462 MB)",
         "https://github.com/mossipcams/SaySo/releases/download/model-v4/SaySo-LFM-v11-F16.gguf",
         "be029dbd6c60d968f663296bf4897444ea7ecebd87201f1c04b3ecfc160798c8",
+        PROMPT_FORMAT_SAYSO,
     ),
     "SaySo-LFM-v7-F16.gguf": EmbeddedModel(
         "SaySo LFM v7 F16 (462 MB, previous)",
         "https://github.com/mossipcams/SaySo/releases/download/model-v3/SaySo-LFM-v7-F16.gguf",
         "773baaff55c8aec89cc3ebe5eb57e3d472ab3208a12a111357c680d38194c1a0",
+        PROMPT_FORMAT_SAYSO,
     ),
 }
+
+
+def effective_prompt_format(options: Mapping[str, Any]) -> str:
+    model = EMBEDDED_MODELS.get(options.get(CONF_MODEL))
+    if model is not None:
+        return model.prompt_format
+    return options.get(CONF_PROMPT_FORMAT, DEFAULT_PROMPT_FORMAT)
+
 
 MODEL_STORAGE_SUBDIR = "sayso/models"
 
@@ -77,11 +104,6 @@ DEFAULT_TRACE_STORE_UTTERANCES = False
 
 DEFAULT_SYSTEM_PROMPT = """You are SaySo, a local Home Assistant voice agent.
 Use the available tools for home state queries and actions. Only claim an action succeeded when its tool result confirms success. Use names, areas, and context supplied by Home Assistant. If a request is ambiguous, ask one short question. Keep spoken responses brief. Do not describe tool calls."""
-
-CONF_PROMPT_FORMAT = "prompt_format"
-PROMPT_FORMAT_SAYSO = "sayso"
-PROMPT_FORMAT_COMPACT = "compact"
-DEFAULT_PROMPT_FORMAT = PROMPT_FORMAT_SAYSO
 
 ERROR_MODEL_UNAVAILABLE = "The local model is unavailable."
 ERROR_MODEL_NOT_LOADED = "The local model is not loaded."
