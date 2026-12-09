@@ -1,5 +1,46 @@
 # Changelog
 
+## [1.24.0](https://github.com/mossipcams/SaySo/compare/1.23.0...1.24.0) (2026-12-09)
+
+
+### Features
+
+* add compact prompt format option ([0d93691](https://github.com/mossipcams/SaySo/commit/0d936917dbafeb1cff9a85dff31100cfd3717d39))
+* add homellm prompt format option ([40e48b0](https://github.com/mossipcams/SaySo/commit/40e48b03386d71f32c38f77ac3cca06b612d023c))
+* **conversation:** keep listening for one retry after a failed turn ([86b6b01](https://github.com/mossipcams/SaySo/commit/86b6b013c266c74d21f0dc05f5dfac9c3d4ad2a2))
+* **model:** ship SaySo LFM v20 with the compact prompt as default ([3231fed](https://github.com/mossipcams/SaySo/commit/3231fedec874a81ddc32b0b8f0e943f03bba7774))
+* **prompt:** render compact prompt as the trained home-llm prompt ([d9717ae](https://github.com/mossipcams/SaySo/commit/d9717ae117655096523d17baf144efdc1a494d79))
+* **satellite:** blink the mute LED while the model is thinking ([dcf8b3e](https://github.com/mossipcams/SaySo/commit/dcf8b3e51593028ba2f9328bf17439f4618d8281))
+* **satellite:** send wake-word audio so Voice Support ends commands correctly ([9c46b97](https://github.com/mossipcams/SaySo/commit/9c46b97f015bcbe64c2c47caa86911ca14690ed9))
+* **satellite:** softer two-note acknowledgement chime ([9c556dc](https://github.com/mossipcams/SaySo/commit/9c556dcc372c0c1d69f810ed3419f6bdc03f9178))
+* **satellite:** upstream Koda check, koda_stream provider and wake LED ([68fce99](https://github.com/mossipcams/SaySo/commit/68fce9940a8503c3a413e7472b9918600f85bb17))
+
+
+### Bug Fixes
+
+* **conversation:** only treat option-only replies as answers to a pending question ([229bb59](https://github.com/mossipcams/SaySo/commit/229bb59f49a486364d8f1b00d7fcea4a09baf0f4))
+* **conversation:** prune held clarifications by their expiry ([bc1b177](https://github.com/mossipcams/SaySo/commit/bc1b1772508e3dead14206eafe9e055bfc371b36))
+* **conversation:** scope the retry window to the follow-up and keep unresolved clarifications ([702ca6b](https://github.com/mossipcams/SaySo/commit/702ca6b3b743112650f090122b5eb23bd3450e07))
+* **conversation:** speak Volume at N for normalized volume_level ([91da47c](https://github.com/mossipcams/SaySo/commit/91da47c20391259f7eb5f8b003125d42d823fced))
+* **grounding:** ground entity names on text turns too ([65f750f](https://github.com/mossipcams/SaySo/commit/65f750fa3d99f7673347af5eb14c386c38dddee5))
+* **satellite:** default wake lookback to 120 ms ([365af2f](https://github.com/mossipcams/SaySo/commit/365af2f04c1e1220cd96de6a558a32e50b098eb6))
+* **satellite:** make CLI wrapper executable and self-contained ([b2b323c](https://github.com/mossipcams/SaySo/commit/b2b323c2fc20b9b24851c3da104fae179cd05163))
+* **satellite:** never leave the wake word suspended after a failure chime ([95c170c](https://github.com/mossipcams/SaySo/commit/95c170cf03196059c224287d39b9f3e48c2d5517))
+* **satellite:** rearm the wake word if the failure chime callback is dropped ([f9755fd](https://github.com/mossipcams/SaySo/commit/f9755fd30fc39a0c1dfb4b161d9d50ff04cd7e56))
+* **satellite:** send explicit audio settings on pipeline start ([438c0eb](https://github.com/mossipcams/SaySo/commit/438c0ebc4c753f3be4497bff6ddd34c60b1e8379))
+
+
+### Performance Improvements
+
+* **satellite:** skip post-playback gate on idle wakes ([f6f1c93](https://github.com/mossipcams/SaySo/commit/f6f1c93b4468fc96379895d45e348ded1a534ac9))
+
+
+### Documentation
+
+* **satellite:** record raw-audio pipeline (no gain, NS, AGC or AEC) ([73a81f5](https://github.com/mossipcams/SaySo/commit/73a81f55e7bf8dfefb5efd833631bcb463a1e112))
+* **satellite:** run the PipeWire mic graph at native 16 kHz ([64a0da1](https://github.com/mossipcams/SaySo/commit/64a0da19ea602defd54f55dfe68a1cff3778de83))
+* **satellite:** show AGC/NS pinned off in the STT tap chain ([5e7ad1a](https://github.com/mossipcams/SaySo/commit/5e7ad1a785430a716867bdf2bd128584c8d6af7a))
+
 ## [1.23.0](https://github.com/mossipcams/SaySo/compare/1.22.1...1.23.0) (2026-12-03)
 
 
