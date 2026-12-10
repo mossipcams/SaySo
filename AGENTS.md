@@ -93,6 +93,10 @@ task children) for any work. A delegate must run in-process. When the delegate
 fails, re-route through the router; do not take over. Do not duplicate model
 rankings or exact model IDs in this file.
 
+Up to three subagents (delegates) may run concurrently through the Ajax Model
+Router. Serialize dependent work, overlapping writes, and GPU jobs; give each
+writable path one owner at a time.
+
 Only an explicit user approval to bypass delegation for this request lets the
 frontier agent run the loop in-process (explore, implement, test, diagnose,
 report, commit, push, open pull requests). That approval is per-request; it
