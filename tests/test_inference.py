@@ -9,12 +9,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from custom_components.sayso.area_context import tools_before_area_messages
+from custom_components.sayso.area_context import AreaContext, tools_before_area_messages
 from custom_components.sayso.client import ChatCompletionResult
+from custom_components.sayso.compact_prompt import render_area_system_prompt
 from custom_components.sayso.completion import prefix_hash
 from custom_components.sayso.const import (
     BACKEND_EMBEDDED,
     BACKEND_EXTERNAL,
+    PROMPT_FORMAT_COMPACT_AREA,
     PROMPT_FORMAT_SAYSO,
 )
 from custom_components.sayso.exceptions import (
@@ -740,6 +742,111 @@ class TestEmbeddedToolListLayout:
         system = kwargs["messages"][0]["content"]
         assert system.index("List of tools: [") < system.index("Area context:")
         assert system.endswith(_AREA_BLOCK)
+
+
+_COMPACT_AREA_HOME = {
+    "entities": [
+        {
+            "name": "Kitchen Light",
+            "domain": "light",
+            "area": "Kitchen",
+            "aliases": [],
+            "state": "on",
+            "attributes": {},
+        }
+    ]
+}
+_COMPACT_AREA_DATE = "The current time and date is 12:00 PM on Thursday January 01, 2026"
+_COMPACT_AREA_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "HassTurnOn",
+        "description": "Turn on",
+        "parameters": {"type": "object", "properties": {}},
+        "strict": True,
+    },
+}
+_KITCHEN = AreaContext("Kitchen", "Kitchen", "satellite")
+_HALL = AreaContext("Hall", None, "multiple")
+
+
+class TestCompactAreaPrefix:
+
+    async def test_tools_inlined_before_area_block_not_passed_to_llama(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = EmbeddedEngine(Path("/model.gguf"))
+        llm = MagicMock()
+        llm.create_chat_completion.return_value = _completion({"content": "ok"})
+        monkeypatch.setattr(engine, "_load", MagicMock(return_value=llm))
+        messages = [
+            {
+                "role": "system",
+                "content": render_area_system_prompt(
+                    _COMPACT_AREA_HOME, _COMPACT_AREA_DATE, _KITCHEN
+                ),
+            },
+            {"role": "user", "content": "turn on the light"},
+        ]
+        await engine.async_start()
+        try:
+            await engine.async_chat_completion(
+                messages,
+                tools=[_COMPACT_AREA_TOOL],
+                prompt_format=PROMPT_FORMAT_COMPACT_AREA,
+            )
+        finally:
+            await engine.async_shutdown()
+
+        kwargs = llm.create_chat_completion.call_args.kwargs
+        assert "tools" not in kwargs
+        system = kwargs["messages"][0]["content"]
+        assert system.index("List of tools: [") < system.index("\nArea context:\n")
+        assert system.endswith(
+            "satellite_area: Kitchen\ntarget_area: Kitchen\ntarget_area_source: satellite"
+        )
+
+    def test_tool_list_is_stable_prefix_before_area_block(self) -> None:
+        tools = [_COMPACT_AREA_TOOL]
+
+        def laid_out(context: AreaContext) -> str:
+            messages = [
+                {
+                    "role": "system",
+                    "content": render_area_system_prompt(
+                        _COMPACT_AREA_HOME, _COMPACT_AREA_DATE, context
+                    ),
+                }
+            ]
+            return tools_before_area_messages(messages, tools)[0]["content"]
+
+        head_kitchen, _, _ = laid_out(_KITCHEN).partition("\nArea context:\n")
+        head_hall, _, _ = laid_out(_HALL).partition("\nArea context:\n")
+        assert head_kitchen == head_hall
+        assert head_kitchen.endswith("]")
+        assert "List of tools: [" in head_kitchen
+
+    def test_prefix_hash_stable_across_area_and_user_turn(self) -> None:
+        tools = [_COMPACT_AREA_TOOL]
+        before = [
+            {
+                "role": "system",
+                "content": render_area_system_prompt(
+                    _COMPACT_AREA_HOME, _COMPACT_AREA_DATE, _KITCHEN
+                ),
+            },
+            {"role": "user", "content": "turn off the light"},
+        ]
+        after = [
+            {
+                "role": "system",
+                "content": render_area_system_prompt(
+                    _COMPACT_AREA_HOME, _COMPACT_AREA_DATE, _HALL
+                ),
+            },
+            {"role": "user", "content": "pause the tv"},
+        ]
+        assert prefix_hash(before, tools) == prefix_hash(after, tools)
 
 
 class _FakeLlama:

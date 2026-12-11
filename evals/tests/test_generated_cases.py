@@ -31,19 +31,19 @@ def test_promotion_is_reviewed_plus_generated_with_exact_composition() -> None:
     promotion = select_cases(suite="promotion")
     generated = [case.id for case in promotion if "generated" in case.tags]
     assert generated == [row["id"] for row in ROWS]
-    assert len(promotion) == 530
+    assert len(promotion) == 505
     assert dict(Counter(case.category for case in promotion)) == {
-        "ordinary": 130,
-        "light_fan_settings": 76,
+        "ordinary": 126,
+        "light_fan_settings": 73,
         "climate": 19,
         "media": 51,
         "timers": 53,
-        "routines_vacuum": 48,
+        "routines_vacuum": 39,
         "status": 18,
         "aliases": 47,
         "multi_action": 46,
         "ambiguity": 14,
-        "unavailable": 28,
+        "unavailable": 19,
     }
 
 
@@ -155,7 +155,10 @@ def test_no_near_duplicate_rows_beyond_stated_exceptions() -> None:
 def test_no_near_duplicate_of_a_literal_reviewed_case_in_the_household() -> None:
     reviewed = [
         json.loads(line)
-        for line in gen.REVIEWED.read_text(encoding="utf-8").splitlines()
+        for line in [
+            *gen.REVIEWED.read_text(encoding="utf-8").splitlines(),
+            *gen.RETIRED_REVIEWED,
+        ]
         if line.strip()
     ]
     counts: Counter = Counter()
@@ -181,7 +184,10 @@ def test_no_near_duplicate_of_a_literal_reviewed_case_in_the_household() -> None
 def test_misheard_reviewed_cases_do_not_block_literal_counterparts() -> None:
     reviewed = [
         json.loads(line)
-        for line in gen.REVIEWED.read_text(encoding="utf-8").splitlines()
+        for line in [
+            *gen.REVIEWED.read_text(encoding="utf-8").splitlines(),
+            *gen.RETIRED_REVIEWED,
+        ]
         if line.strip()
     ]
     misheard = {

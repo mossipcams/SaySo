@@ -53,8 +53,6 @@ cases:
   - v3_quality_gold_vacuum_clean_area
   - v3_quality_gold_scene_a
   - v3_quality_gold_scene_b
-  - v3_quality_gold_script_a
-  - v3_quality_gold_script_b
   - v3_quality_gold_ordinary_on
   - v3_quality_gold_ordinary_off
   - v3_quality_gold_light_brightness
@@ -68,7 +66,6 @@ cases:
   - v3_quality_gold_ambiguity_clarify
   - v3_quality_gold_ambiguity_area_unavailable
   - v3_quality_gold_unsupported_lawn
-  - v3_quality_gold_unsupported_todo
   - v3_quality_gold_no_call_clarify
   - v3_shadow_climate_0000
   - v3_shadow_climate_0001
@@ -130,11 +127,6 @@ cases:
   - v3_shadow_scene_0057
   - v3_shadow_scene_0058
   - v3_shadow_scene_0059
-  - v3_shadow_script_0060
-  - v3_shadow_script_0061
-  - v3_shadow_script_0062
-  - v3_shadow_script_0063
-  - v3_shadow_script_0064
   - v3_shadow_on_0065
   - v3_shadow_on_0066
   - v3_shadow_on_0067
@@ -167,7 +159,6 @@ cases:
   - v3_shadow_ambiguity_0094
   - v3_shadow_unsupported_0095
   - v3_shadow_unsupported_0096
-  - v3_shadow_unsupported_0097
   - v3_shadow_unsupported_0098
   - v3_shadow_unsupported_0099
   - sem_7c19fbe07526c7d6

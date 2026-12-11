@@ -39,6 +39,8 @@ from sayso_contract import tool_schema
 
 ROOT = Path(__file__).resolve().parents[1]
 PINNED_DATE_LINE = _compact_prompt.current_date_line(datetime(2026, 1, 1, 12, 0))
+PROMPT_FORMATS = ("sayso", "compact", "compact_area")
+COMPACT_FORMATS = ("compact", "compact_area")
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 V2_SCHEMA_PATH = ROOT / "schemas" / "ha-2026.11.1-tools.json"
 
@@ -288,22 +290,22 @@ def production_catalog(
 
 
 def render_case(case: Case, *, prompt_format: str = "sayso") -> dict[str, Any]:
-    if prompt_format not in ("sayso", "compact"):
+    if prompt_format not in PROMPT_FORMATS:
         raise ValueError(f"unknown prompt format {prompt_format!r}")
     home = load_home(case.household)
     removed = (case.unavailable or {}).get("removed_tools") or []
     expected = case.expected
     area = area_context_for(home, case.utterance)
-    if prompt_format == "compact":
+    if prompt_format in COMPACT_FORMATS:
         catalog = production_catalog(home, removed_tools=removed)
+        system = (
+            _compact_prompt.render_area_system_prompt(home, PINNED_DATE_LINE, area)
+            if prompt_format == "compact_area"
+            else _compact_prompt.render_system_prompt(home, PINNED_DATE_LINE)
+        )
         return {
             "messages": [
-                {
-                    "role": "system",
-                    "content": _compact_prompt.render_system_prompt(
-                        home, PINNED_DATE_LINE
-                    ),
-                },
+                {"role": "system", "content": system},
                 {"role": "user", "content": case.utterance},
             ],
             "tools": _compact_prompt.plain_tool_specs(catalog),
@@ -445,7 +447,7 @@ def evaluate(
             raw = {"transport_error": str(err)}
             transport_error = str(err)
         turn = read_completion(raw, rendered["tools"], rendered["exposed_domains"])
-        if prompt_format == "compact":
+        if prompt_format in COMPACT_FORMATS:
             turn.calls = map_plain_tool_names(turn.calls, rendered["tool_name_map"])
         home = load_home(case.household)
         raw_result = score(

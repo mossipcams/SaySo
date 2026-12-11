@@ -80,7 +80,8 @@
     "prompt_format": {
       "options": {
         "sayso": "SaySo prompt",
-        "compact": "Compact device list"
+        "compact": "Compact device list",
+        "compact_area": "Compact device list with area context"
       }
     }
   },

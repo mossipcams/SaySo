@@ -19,6 +19,7 @@ from custom_components.sayso.const import (
     CONF_PROMPT_FORMAT,
     DEFAULT_MODEL_FILENAME,
     PROMPT_FORMAT_COMPACT,
+    PROMPT_FORMAT_COMPACT_AREA,
     PROMPT_FORMAT_SAYSO,
 )
 from custom_components.sayso.diagnostics import (
@@ -115,6 +116,39 @@ async def test_compact_system_prompt_renders_exposed_home(
     messages = mock_chat.await_args.args[0]
     assert messages[0] == {"role": "system", "content": _COMPACT_SYSTEM}
     assert [message["role"] for message in messages] == ["system", "user"]
+    assert messages[-1]["content"] == "Is the living room light on?"
+
+
+async def test_compact_area_system_prompt_appends_area_block(
+    hass: HomeAssistant,
+    mock_llama_client: None,
+    assist_light: None,
+    freeze_noon: None,
+) -> None:
+    entry = await _create_entry(hass)
+    hass.config_entries.async_update_entry(
+        entry,
+        options={**entry.options, CONF_PROMPT_FORMAT: PROMPT_FORMAT_COMPACT_AREA},
+    )
+    await hass.async_block_till_done()
+
+    with patch.object(
+        LlamaCppClient,
+        "chat_completion",
+        new=AsyncMock(
+            return_value=ChatCompletionResult(
+                content="The living room light is off.",
+                tool_calls=[],
+            )
+        ),
+    ) as mock_chat:
+        await _converse(hass, entry, "Is the living room light on?")
+
+    messages = mock_chat.await_args.args[0]
+    head, marker, block = messages[0]["content"].partition("\nArea context:\n")
+    assert marker == "\nArea context:\n"
+    assert head == _COMPACT_SYSTEM
+    assert block.startswith("satellite_area: ")
     assert messages[-1]["content"] == "Is the living room light on?"
 
 

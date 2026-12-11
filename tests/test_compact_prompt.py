@@ -3,11 +3,13 @@ from __future__ import annotations
 import importlib
 from datetime import datetime
 
+from custom_components.sayso.area_context import AreaContext, render_area_context
 from custom_components.sayso.compact_prompt import (
     current_date_line,
     plain_name,
     plain_tool_specs,
     plain_to_namespaced,
+    render_area_system_prompt,
     render_system_prompt,
     strip_tool_namespaces,
 )
@@ -104,6 +106,13 @@ def test_render_system_prompt_has_no_area_context_block() -> None:
     rendered = render_system_prompt(_HOME, _DATE)
     assert "Area context" not in rendered
     assert "also called" not in rendered
+
+
+def test_render_area_system_prompt_appends_shared_area_block() -> None:
+    context = AreaContext("Kitchen", "Kitchen", "satellite")
+    assert render_area_system_prompt(_HOME, _DATE, context) == "\n".join(
+        [_EXPECTED, render_area_context(context)]
+    )
 
 
 def test_current_date_line_uses_sentence_format() -> None:

@@ -5,6 +5,8 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
+from .area_context import AreaContext, render_area_context
+
 _PERSONA = (
     "You are 'Al', a helpful AI Assistant that controls the devices in a house. "
     "Complete the following task as instructed with the information provided only."
@@ -83,6 +85,12 @@ def render_system_prompt(home: Mapping[str, Any], date_line: str) -> str:
     lines.append(date_line)
     lines.append(_USER_INSTRUCTION)
     return "\n".join(lines)
+
+
+def render_area_system_prompt(
+    home: Mapping[str, Any], date_line: str, context: AreaContext
+) -> str:
+    return "\n".join([render_system_prompt(home, date_line), render_area_context(context)])
 
 
 def plain_name(name: str) -> str:

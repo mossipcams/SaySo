@@ -6,7 +6,7 @@ import sys
 
 from evals.adapters.endpoint import EndpointAdapter
 from evals.cases import CaseError, load_gates, select_cases
-from evals.runner import evaluate, write_run
+from evals.runner import PROMPT_FORMATS, evaluate, write_run
 from evals.scorer import check_gates, summarize
 
 
@@ -26,9 +26,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--model", default="sayso")
     run.add_argument("--timeout", type=float, default=120.0)
-    run.add_argument(
-        "--prompt-format", choices=("sayso", "compact"), default="sayso"
-    )
+    run.add_argument("--prompt-format", choices=PROMPT_FORMATS, default="sayso")
     return parser
 
 
@@ -68,7 +66,12 @@ def main(argv: list[str] | None = None) -> int:
         cases, adapter, raw_results=raw_results, prompt_format=args.prompt_format
     )
     dest = write_run(
-        cases=cases, results=results, adapter=adapter, suite=args.suite, raw_results=raw_results
+        cases=cases,
+        results=results,
+        adapter=adapter,
+        suite=args.suite,
+        raw_results=raw_results,
+        extra_metadata={"prompt_format": args.prompt_format},
     )
     summary = summarize(results, raw_results=raw_results)
     gates = load_gates(args.suite) if args.suite else None

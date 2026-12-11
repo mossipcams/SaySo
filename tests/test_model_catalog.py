@@ -31,6 +31,7 @@ from custom_components.sayso.const import (
     EMBEDDED_MODELS,
     LEGACY_DEFAULT_MODEL_FILENAME,
     PROMPT_FORMAT_COMPACT,
+    PROMPT_FORMAT_COMPACT_AREA,
     PROMPT_FORMAT_SAYSO,
     effective_prompt_format,
 )
@@ -112,6 +113,16 @@ def test_external_model_uses_stored_prompt_format() -> None:
         effective_prompt_format({CONF_MODEL: "my-alias", CONF_PROMPT_FORMAT: PROMPT_FORMAT_COMPACT})
         == PROMPT_FORMAT_COMPACT
     )
+
+
+def test_external_model_can_store_compact_area() -> None:
+    options = {CONF_MODEL: "my-alias", CONF_PROMPT_FORMAT: PROMPT_FORMAT_COMPACT_AREA}
+    assert effective_prompt_format(options) == PROMPT_FORMAT_COMPACT_AREA
+
+
+def test_catalog_model_ignores_stored_compact_area() -> None:
+    options = {CONF_MODEL: DEFAULT_MODEL_FILENAME, CONF_PROMPT_FORMAT: PROMPT_FORMAT_COMPACT_AREA}
+    assert effective_prompt_format(options) == PROMPT_FORMAT_COMPACT
 
 
 def test_missing_stored_prompt_format_defaults_to_compact() -> None:

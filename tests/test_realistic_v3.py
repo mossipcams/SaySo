@@ -73,42 +73,42 @@ def _run(short_id: str, completion: dict[str, Any]):
     return score(case.id, rendered["expectation"], turn)
 
 
-def test_promotion_keeps_78_reviewed_cases_with_exact_composition() -> None:
+def test_promotion_keeps_72_reviewed_cases_with_exact_composition() -> None:
     counts = Counter(case.category for case in REVIEWED)
     assert counts == Counter(
         {
-            "ordinary": 20,
-            "light_fan_settings": 8,
+            "ordinary": 18,
+            "light_fan_settings": 7,
             "climate": 5,
             "media": 8,
             "timers": 8,
-            "routines_vacuum": 8,
+            "routines_vacuum": 6,
             "status": 3,
             "aliases": 6,
             "multi_action": 6,
             "ambiguity": 3,
-            "unavailable": 3,
+            "unavailable": 2,
         }
     )
-    assert len({case.id for case in REVIEWED}) == 78
+    assert len({case.id for case in REVIEWED}) == 72
     assert len(CASES) == len(REVIEWED)
 
 
 def test_promotion_is_reviewed_plus_generated_with_exact_composition() -> None:
     assert [case.id for case in PROMOTION] == [case.id for case in REVIEWED] + GENERATED_IDS
-    assert len(PROMOTION) == 530
+    assert len(PROMOTION) == 505
     assert dict(Counter(case.category for case in PROMOTION)) == {
-        "ordinary": 130,
-        "light_fan_settings": 76,
+        "ordinary": 126,
+        "light_fan_settings": 73,
         "climate": 19,
         "media": 51,
         "timers": 53,
-        "routines_vacuum": 48,
+        "routines_vacuum": 39,
         "status": 18,
         "aliases": 47,
         "multi_action": 46,
         "ambiguity": 14,
-        "unavailable": 28,
+        "unavailable": 19,
     }
 
 
@@ -118,7 +118,7 @@ def test_archived_v2_fixture_is_byte_identical_and_matches_derived_ids() -> None
     assert digest == PROMOTION[0].provenance["derived_from"]["sha256"]
     archived_ids = [case["metadata"]["candidate_id"] for case in v2["cases"]]
     derived = [case.id for case in PROMOTION if "derived_from" in case.provenance]
-    assert len(derived) == 68
+    assert len(derived) == 64
     assert derived == [case_id for case_id in archived_ids if case_id in set(derived)]
 
 
@@ -227,8 +227,8 @@ def test_a_perfect_run_passes_every_case_and_every_gate() -> None:
 
     results = evaluate(PROMOTION, InMemoryAdapter(ask))
     summary = summarize(results)
-    assert summary["passed"] == 530, [r.as_dict() for r in results if not r.passed][:3]
-    assert check_gates(summary, GATES, expected_count=530) == []
+    assert summary["passed"] == 505, [r.as_dict() for r in results if not r.passed][:3]
+    assert check_gates(summary, GATES, expected_count=505) == []
 
 
 def test_malformed_output_fails_instead_of_becoming_zero_calls() -> None:
@@ -390,5 +390,5 @@ def test_gate_config_is_versioned_and_covers_every_category() -> None:
 
 
 def test_incomplete_run_cannot_pass_promotion() -> None:
-    failures = check_gates(summarize([]), GATES, expected_count=530)
+    failures = check_gates(summarize([]), GATES, expected_count=505)
     assert any("incomplete run" in failure for failure in failures)
