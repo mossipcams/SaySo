@@ -54,12 +54,17 @@ def test_canonical_separates_changed_values() -> None:
 
 
 def test_reordered_argument_keys_score_as_valid() -> None:
-    expected_call = {"name": TURN_ON, "arguments": {"name": "TV", "domain": ["media_player"]}}
+    expected_call = {
+        "name": TURN_ON,
+        "arguments": {"name": "TV", "domain": ["media_player"]},
+    }
     actual_call = {
         "name": TURN_ON,
         "arguments": {"domain": ["media_player"], "name": "TV"},
     }
-    expectation, turn = make_case(expected_call, ResponseType.ACTION, actual=actual_call)
+    expectation, turn = make_case(
+        expected_call, ResponseType.ACTION, actual=actual_call
+    )
     result = score("canonical-reorder", expectation, turn)
     assert result.outcome == Outcome.VALID_TOOL_CALL
     assert result.passed is True
@@ -67,9 +72,14 @@ def test_reordered_argument_keys_score_as_valid() -> None:
 
 
 def test_changed_argument_value_still_fails() -> None:
-    expected_call = {"name": TURN_ON, "arguments": {"name": "TV", "domain": ["media_player"]}}
+    expected_call = {
+        "name": TURN_ON,
+        "arguments": {"name": "TV", "domain": ["media_player"]},
+    }
     actual_call = {"name": TURN_ON, "arguments": {"name": "TV", "domain": ["switch"]}}
-    expectation, turn = make_case(expected_call, ResponseType.ACTION, actual=actual_call)
+    expectation, turn = make_case(
+        expected_call, ResponseType.ACTION, actual=actual_call
+    )
     result = score("canonical-value", expectation, turn)
     assert result.outcome == Outcome.UNEXPECTED_TOOL_CALL
     assert result.passed is False
@@ -95,7 +105,9 @@ def test_context_alias_without_collision_is_still_flagged() -> None:
 
 def test_action_on_ambiguity_fires_for_action_call() -> None:
     call = {"name": TURN_ON, "arguments": {"name": "TV"}}
-    expectation = Expectation(category="media", response_type=ResponseType.CLARIFICATION)
+    expectation = Expectation(
+        category="media", response_type=ResponseType.CLARIFICATION
+    )
     turn = Turn(raw={"calls": [call]}, calls=[dict(call)])
     result = score("ambiguity-fires", expectation, turn, home=HOME)
     assert "action_on_ambiguity" in result.flags
@@ -108,7 +120,9 @@ def test_action_on_ambiguity_absent_for_text_clarification() -> None:
         response_type=ResponseType.CLARIFICATION,
         clarification_candidates=("TV", "Guest"),
     )
-    turn = Turn(raw="Which one? The TV or the Guest?", text="Which one? The TV or the Guest?")
+    turn = Turn(
+        raw="Which one? The TV or the Guest?", text="Which one? The TV or the Guest?"
+    )
     result = score("ambiguity-text", expectation, turn, home=HOME)
     assert "action_on_ambiguity" not in result.flags
     assert result.outcome == Outcome.VALID_CLARIFICATION

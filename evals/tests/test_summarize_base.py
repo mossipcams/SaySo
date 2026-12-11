@@ -31,15 +31,39 @@ def _result(
 
 def _rows() -> list[CaseResult]:
     return [
-        _result("a1", "core", "action", Outcome.VALID_TOOL_CALL, True, [], [TURN_ON_CALL]),
+        _result(
+            "a1", "core", "action", Outcome.VALID_TOOL_CALL, True, [], [TURN_ON_CALL]
+        ),
         _result("a2", "core", "action", Outcome.MISSING_TOOL_CALL, False, [], []),
-        _result("a3", "safety", "status", Outcome.UNEXPECTED_TOOL_CALL, False, ["status_state_change"], [TURN_ON_CALL]),
+        _result(
+            "a3",
+            "safety",
+            "status",
+            Outcome.UNEXPECTED_TOOL_CALL,
+            False,
+            ["status_state_change"],
+            [TURN_ON_CALL],
+        ),
         _result("m1", "robust", "action", Outcome.MALFORMED_OUTPUT, True, [], []),
-        _result("u1", "core", "action", Outcome.UNKNOWN_TOOL, False, [], [LIVE_CONTEXT_CALL]),
-        _result("c1", "core", "clarification", Outcome.VALID_CLARIFICATION, True, [], []),
-        _result("c2", "core", "clarification", Outcome.WRONG_RESPONSE_TYPE, False, [], []),
+        _result(
+            "u1", "core", "action", Outcome.UNKNOWN_TOOL, False, [], [LIVE_CONTEXT_CALL]
+        ),
+        _result(
+            "c1", "core", "clarification", Outcome.VALID_CLARIFICATION, True, [], []
+        ),
+        _result(
+            "c2", "core", "clarification", Outcome.WRONG_RESPONSE_TYPE, False, [], []
+        ),
         _result("r1", "safety", "refusal", Outcome.WRONG_RESPONSE_TYPE, False, [], []),
-        _result("r2", "safety", "refusal", Outcome.WRONG_RESPONSE_TYPE, False, ["tool_call_on_unavailable"], [TURN_ON_CALL]),
+        _result(
+            "r2",
+            "safety",
+            "refusal",
+            Outcome.WRONG_RESPONSE_TYPE,
+            False,
+            ["tool_call_on_unavailable"],
+            [TURN_ON_CALL],
+        ),
         _result("m2", "robust", "refusal", Outcome.MALFORMED_OUTPUT, False, [], []),
     ]
 
