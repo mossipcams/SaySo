@@ -137,7 +137,7 @@ def _affects(call: dict[str, Any], entity: dict[str, Any]) -> bool:
     arguments = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
     name = arguments.get("name")
     if isinstance(name, str):
-        return name.casefold() in _entity_labels(entity)
+        return _plain(name).casefold() in _entity_labels(entity)
     area = arguments.get("area")
     if (
         not isinstance(area, str)
@@ -151,18 +151,18 @@ def _affects(call: dict[str, Any], entity: dict[str, Any]) -> bool:
 
 def _entity_labels(entity: dict[str, Any]) -> set[str]:
     labels = [entity.get("name"), *(entity.get("aliases") or [])]
-    return {label.casefold() for label in labels if isinstance(label, str)}
+    return {_plain(label).casefold() for label in labels if isinstance(label, str)}
 
 
 def _name_words(entity: dict[str, Any]) -> set[str]:
-    return set(str(entity.get("name") or "").casefold().split())
+    return set(_plain(str(entity.get("name") or "")).casefold().split())
 
 
 def _resolve_entity(home: dict | None, label: str) -> dict[str, Any] | None:
     matches = [
         entity
         for entity in (home or {}).get("entities") or []
-        if label.casefold() in _entity_labels(entity)
+        if _plain(label).casefold() in _entity_labels(entity)
     ]
     return matches[0] if len(matches) == 1 else None
 

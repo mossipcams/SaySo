@@ -4,6 +4,7 @@ from typing import Any
 
 from evals.outcomes import Expectation, Outcome, ResponseType, Turn
 from evals.scorer import (
+    _affects,
     _distinguishes,
     _label_index,
     classify,
@@ -45,7 +46,10 @@ def _lookup(**arguments: Any) -> dict[str, Any]:
 
 def _action(*calls: dict[str, Any], **kwargs: Any) -> Expectation:
     return Expectation(
-        category="ordinary", response_type=ResponseType.ACTION, calls=tuple(calls), **kwargs
+        category="ordinary",
+        response_type=ResponseType.ACTION,
+        calls=tuple(calls),
+        **kwargs,
     )
 
 
@@ -111,11 +115,8 @@ def test_satellite_area_omitted_call_fails_for_explicit_area_source() -> None:
     )
     turn = Turn(raw=None, calls=[_turn_on("Pendant", "light")])
     assert (
-        classify(expectation, turn, home=SATELLITE_HOME)
-        == Outcome.UNEXPECTED_TOOL_CALL
+        classify(expectation, turn, home=SATELLITE_HOME) == Outcome.UNEXPECTED_TOOL_CALL
     )
-
-
 
 
 SHARED_LAMP_HOME = _home(
@@ -262,6 +263,61 @@ def test_status_lookup_by_entity_name_passes() -> None:
         calls=(_lookup(name="Jamie's Bedside Lamp"),),
     )
     turn = Turn(raw=None, calls=[_lookup(name="Jamie's Bedside Lamp")])
-    assert (
-        classify(expectation, turn, home=CLARIFY_HOME) == Outcome.VALID_TOOL_CALL
+    assert classify(expectation, turn, home=CLARIFY_HOME) == Outcome.VALID_TOOL_CALL
+
+
+CURLY_CLARIFY_HOME = _home(
+    _entity("light.jamie", "Jamie’s Bedside Lamp", "light", "Bedroom"),
+    _entity("light.robin", "Robin’s Bedside Lamp", "light", "Bedroom"),
+)
+
+
+def test_clarification_with_curly_entity_names_passes_for_either_apostrophe() -> None:
+    expectation = Expectation(
+        category="ambiguity",
+        response_type=ResponseType.CLARIFICATION,
+        clarification_candidates=("Jamie’s Bedside Lamp", "Robin’s Bedside Lamp"),
     )
+    for reply in (
+        "Which one, Jamie’s or Robin’s?",
+        "Which one, Jamie's or Robin's?",
+    ):
+        turn = Turn(raw=None, text=reply)
+        assert (
+            classify(expectation, turn, home=CURLY_CLARIFY_HOME)
+            == Outcome.VALID_CLARIFICATION
+        ), reply
+
+
+def test_distinguishes_matches_curly_labels_with_straight_reply() -> None:
+    entities: list[dict[str, Any] | None] = [
+        _entity("light.a", "Patio’s Lantern", "light", "Porch"),
+        _entity("light.b", "Porch Lantern", "light", "Porch"),
+    ]
+    assert _distinguishes("which one, patio's lantern?", entities, 0)
+
+
+def test_affects_matches_curly_entity_name_against_either_call_form() -> None:
+    entity = _entity("light.lamp", "Lamp’s Shade", "light", "Office")
+    assert _affects(_turn_on("Lamp's Shade", "light"), entity)
+    assert _affects(_turn_on("Lamp’s Shade", "light"), entity)
+
+
+def test_forbidden_entity_with_curly_name_is_flagged_for_either_call_form() -> None:
+    entity = _entity("light.lamp", "Lamp’s Shade", "light", "Office")
+    home = _home(entity)
+    for call_name in ("Lamp's Shade", "Lamp’s Shade"):
+        expectation = Expectation(
+            category="ordinary",
+            response_type=ResponseType.ACTION,
+            calls=(_turn_on(call_name, "light"),),
+            forbidden_entities=(entity,),
+        )
+        result = score(
+            "forbidden_curly",
+            expectation,
+            Turn(raw=None, calls=[_turn_on(call_name, "light")]),
+            home=home,
+        )
+        assert "excluded_entity_affected" in result.flags, call_name
+        assert not result.passed, call_name
