@@ -70,7 +70,7 @@ cases use the existing `GetLiveContext` rule.
 - **Unavailable:** about 5%. device_absent or script_absent only; the
   absent name must not appear in that home.
 - **Status:** no more than 4%.
-- **Exclusion:** none.
+- **Exclusion:** exclusion cases live in the regressions suite only (not generated, not in promotion) so `excluded_entity_affected` is exercised.
 
 The exact counts are pinned once generated.
 
