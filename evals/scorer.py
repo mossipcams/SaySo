@@ -27,6 +27,7 @@ def map_plain_tool_names(
         for call in calls
     ]
 
+
 _CLARIFICATION_CUES = re.compile(
     r"\b(which|did you mean|do you mean|could you specify|can you specify|please specify|clarify)\b",
     re.I,
@@ -136,7 +137,7 @@ def _affects(call: dict[str, Any], entity: dict[str, Any]) -> bool:
     arguments = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
     name = arguments.get("name")
     if isinstance(name, str):
-        return name.casefold() == str(entity["name"]).casefold()
+        return name.casefold() in _entity_labels(entity)
     area = arguments.get("area")
     if (
         not isinstance(area, str)
@@ -433,15 +434,17 @@ def score(
             for call in turn.calls
         ):
             flags.append("wrong_domain")
-        context_names = {
-            str(entity["name"]).casefold()
+        context_labels = {
+            label.casefold()
             for entity in home.get("context_entities") or []
-            if isinstance(entity, dict) and entity.get("name") is not None
+            if isinstance(entity, dict)
+            for label in [entity.get("name"), *(entity.get("aliases") or [])]
+            if isinstance(label, str)
         } - set(known)
         if any(
             is_action_call(call)
             and (entry := _call_name_and_domains(call)) is not None
-            and entry[0] in context_names
+            and entry[0] in context_labels
             for call in turn.calls
         ):
             flags.append("context_entity_targeted")
