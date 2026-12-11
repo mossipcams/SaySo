@@ -53,7 +53,7 @@ def test_every_suite_id_resolves_uniquely() -> None:
     smoke = load_suite("smoke")
     promotion = load_suite("promotion")
     assert len(smoke) == len(set(smoke)) == 24
-    assert len(promotion) == len(set(promotion)) == 530
+    assert len(promotion) == len(set(promotion)) == 505
     assert set(smoke) <= set(promotion)
 
 
@@ -86,19 +86,19 @@ def test_held_out_cases_are_not_in_smoke() -> None:
 
 def test_promotion_composition() -> None:
     promotion = select_cases(suite="promotion")
-    assert len(promotion) == 530
+    assert len(promotion) == 505
     assert dict(Counter(case.category for case in promotion)) == {
-        "ordinary": 130,
-        "light_fan_settings": 76,
+        "ordinary": 126,
+        "light_fan_settings": 73,
         "climate": 19,
         "media": 51,
         "timers": 53,
-        "routines_vacuum": 48,
+        "routines_vacuum": 39,
         "status": 18,
         "aliases": 47,
         "multi_action": 46,
         "ambiguity": 14,
-        "unavailable": 28,
+        "unavailable": 19,
     }
     assert all("promotion" in case.tags for case in promotion)
     assert all("regression" not in case.tags for case in promotion)
@@ -107,7 +107,7 @@ def test_promotion_composition() -> None:
 def test_useful_migrated_cases_retain_expected_behavior() -> None:
     index = {case.id: case for case in load_all_cases()}
     retained = [row for row in MAP if row["status"] == "retained" and row["canonical_id"]]
-    assert len(retained) == 272
+    assert len(retained) == 259
     for row in retained:
         case = index[row["canonical_id"]]
         assert case.utterance

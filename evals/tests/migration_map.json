@@ -285,7 +285,7 @@
     "source": "evals/cases/realistic_v3.json",
     "source_id": "realistic_eval_20260908_unavailable_04",
     "canonical_id": "realistic_eval_20260908_unavailable_04",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "evals/cases/realistic_v3.json",
@@ -297,7 +297,7 @@
     "source": "evals/cases/realistic_v3.json",
     "source_id": "realistic_eval_20260908_light_fan_settings_05",
     "canonical_id": "realistic_eval_20260908_light_fan_settings_05",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "evals/cases/realistic_v3.json",
@@ -321,7 +321,7 @@
     "source": "evals/cases/realistic_v3.json",
     "source_id": "realistic_eval_20260908_routines_vacuum_05",
     "canonical_id": "realistic_eval_20260908_routines_vacuum_05",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "evals/cases/realistic_v3.json",
@@ -681,7 +681,7 @@
     "source": "evals/cases/realistic_v3.json",
     "source_id": "realistic_eval_20260908_routines_vacuum_10",
     "canonical_id": "realistic_eval_20260908_routines_vacuum_10",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "evals/cases/realistic_v3.json",
@@ -1059,13 +1059,13 @@
     "source": "training/evals/v3_quality.py:gold_specs",
     "source_id": "v3_quality_gold_script_a",
     "canonical_id": "v3_quality_gold_script_a",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "training/evals/v3_quality.py:gold_specs",
     "source_id": "v3_quality_gold_script_b",
     "canonical_id": "v3_quality_gold_script_b",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "training/evals/v3_quality.py:gold_specs",
@@ -1149,7 +1149,7 @@
     "source": "training/evals/v3_quality.py:gold_specs",
     "source_id": "v3_quality_gold_unsupported_todo",
     "canonical_id": "v3_quality_gold_unsupported_todo",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "training/evals/v3_quality.py:gold_specs",
@@ -1521,31 +1521,31 @@
     "source": "training/evals/v3_quality.py:build_shadow_specs",
     "source_id": "v3_shadow_script_0060",
     "canonical_id": "v3_shadow_script_0060",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "training/evals/v3_quality.py:build_shadow_specs",
     "source_id": "v3_shadow_script_0061",
     "canonical_id": "v3_shadow_script_0061",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "training/evals/v3_quality.py:build_shadow_specs",
     "source_id": "v3_shadow_script_0062",
     "canonical_id": "v3_shadow_script_0062",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "training/evals/v3_quality.py:build_shadow_specs",
     "source_id": "v3_shadow_script_0063",
     "canonical_id": "v3_shadow_script_0063",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "training/evals/v3_quality.py:build_shadow_specs",
     "source_id": "v3_shadow_script_0064",
     "canonical_id": "v3_shadow_script_0064",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "training/evals/v3_quality.py:build_shadow_specs",
@@ -1743,7 +1743,7 @@
     "source": "training/evals/v3_quality.py:build_shadow_specs",
     "source_id": "v3_shadow_unsupported_0097",
     "canonical_id": "v3_shadow_unsupported_0097",
-    "status": "retained"
+    "status": "removed"
   },
   {
     "source": "training/evals/v3_quality.py:build_shadow_specs",

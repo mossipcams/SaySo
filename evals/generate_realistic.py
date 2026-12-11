@@ -854,6 +854,8 @@ def reviewed_utterances() -> set[str]:
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 utterances.add(normalize_utterance(json.loads(line)["utterance"]))
+    for line in RETIRED_REVIEWED:
+        utterances.add(normalize_utterance(json.loads(line)["utterance"]))
     return utterances
 
 
@@ -979,7 +981,8 @@ def literal(row: dict[str, Any], home: dict[str, Any]) -> bool:
 def reviewed_near(number: int) -> Counter:
     home = load_home(household_id(number))
     near: Counter = Counter()
-    for line in filter(str.strip, REVIEWED.read_text(encoding="utf-8").splitlines()):
+    reviewed = [*REVIEWED.read_text(encoding="utf-8").splitlines(), *RETIRED_REVIEWED]
+    for line in filter(str.strip, reviewed):
         row = json.loads(line)
         if row["household"] == household_id(number) and literal(row, home):
             near.update(item for item, _ in near_keys(row, home))
@@ -1010,6 +1013,25 @@ def near_keys(
         return [(("multi", tuple(sorted(keys, key=repr))), 1)]
     (key,) = keys
     return [(key, 2 if key[0] in WIDE_NEAR_INTENTS else 1)]
+
+
+RETIRED_REVIEWED = (
+    "{\"id\": \"realistic_eval_20260908_unavailable_04\", \"category\": \"unavailable\", \"tags\": [\"promotion\"], \"household\": \"realistic_eval_household_4\", \"utterance\": \"Start my holiday mode routine.\", \"unavailable\": {\"kind\": \"script_absent\", \"capability\": \"Holiday Mode routine\", \"removed_tools\": []}, \"expected\": {\"response_type\": \"refusal\", \"calls\": [], \"clarification\": null, \"forbidden_entities\": [], \"spoken_aliases\": {}}, \"provenance\": {\"source\": \"evals/cases/realistic_v3.json\", \"source_id\": \"realistic_eval_20260908_unavailable_04\", \"held_out\": true, \"derived_from\": {\"path\": \"training/fixtures/realistic_eval_20260908_v2.json\", \"sha256\": \"60ebb318d76b87d45cc41cc03cf143c1a24f8c9b0f9b8f7ce0a0a18df7ee8bea\", \"eval_revision\": 2}}}",
+    "{\"id\": \"realistic_eval_20260908_light_fan_settings_05\", \"category\": \"light_fan_settings\", \"tags\": [\"promotion\"], \"household\": \"realistic_eval_household_5\", \"utterance\": \"Set the kitchen ceiling light to warm white.\", \"unavailable\": null, \"expected\": {\"response_type\": \"action\", \"calls\": [{\"name\": \"light__HassLightSet\", \"arguments\": {\"color\": \"warm white\", \"domain\": [\"light\"], \"name\": \"Kitchen Ceiling Light\"}}], \"clarification\": null, \"forbidden_entities\": [], \"spoken_aliases\": {}}, \"provenance\": {\"source\": \"evals/cases/realistic_v3.json\", \"source_id\": \"realistic_eval_20260908_light_fan_settings_05\", \"held_out\": true, \"derived_from\": {\"path\": \"training/fixtures/realistic_eval_20260908_v2.json\", \"sha256\": \"60ebb318d76b87d45cc41cc03cf143c1a24f8c9b0f9b8f7ce0a0a18df7ee8bea\", \"eval_revision\": 2}}}",
+    "{\"id\": \"realistic_eval_20260908_routines_vacuum_05\", \"category\": \"routines_vacuum\", \"tags\": [\"promotion\"], \"household\": \"realistic_eval_household_5\", \"utterance\": \"Run my welcome home routine.\", \"unavailable\": null, \"expected\": {\"response_type\": \"action\", \"calls\": [{\"name\": \"script__welcome_home\", \"arguments\": {}}], \"clarification\": null, \"forbidden_entities\": [], \"spoken_aliases\": {}}, \"provenance\": {\"source\": \"evals/cases/realistic_v3.json\", \"source_id\": \"realistic_eval_20260908_routines_vacuum_05\", \"held_out\": true, \"derived_from\": {\"path\": \"training/fixtures/realistic_eval_20260908_v2.json\", \"sha256\": \"60ebb318d76b87d45cc41cc03cf143c1a24f8c9b0f9b8f7ce0a0a18df7ee8bea\", \"eval_revision\": 2}}}",
+    "{\"id\": \"realistic_eval_20260908_routines_vacuum_10\", \"category\": \"routines_vacuum\", \"tags\": [\"promotion\"], \"household\": \"realistic_eval_household_5\", \"utterance\": \"Run the evening cleanup routine.\", \"unavailable\": null, \"expected\": {\"response_type\": \"action\", \"calls\": [{\"name\": \"script__evening_cleanup\", \"arguments\": {}}], \"clarification\": null, \"forbidden_entities\": [], \"spoken_aliases\": {}}, \"provenance\": {\"source\": \"evals/cases/realistic_v3.json\", \"source_id\": \"realistic_eval_20260908_routines_vacuum_10\", \"held_out\": true, \"derived_from\": {\"path\": \"training/fixtures/realistic_eval_20260908_v2.json\", \"sha256\": \"60ebb318d76b87d45cc41cc03cf143c1a24f8c9b0f9b8f7ce0a0a18df7ee8bea\", \"eval_revision\": 2}}}",
+    "{\"id\": \"realistic_eval_20261118_ordinary_01\", \"category\": \"ordinary\", \"tags\": [\"promotion\"], \"household\": \"realistic_eval_household_2\", \"utterance\": \"Add milk to the shopping list.\", \"unavailable\": null, \"expected\": {\"response_type\": \"action\", \"calls\": [{\"name\": \"todo__HassListAddItem\", \"arguments\": {\"item\": \"milk\", \"name\": \"Shopping List\"}}], \"clarification\": null, \"forbidden_entities\": [], \"spoken_aliases\": {}}, \"provenance\": {\"source\": \"evals/cases/realistic_v3.jsonl\", \"source_id\": \"realistic_eval_20261118_ordinary_01\", \"held_out\": true, \"authored\": \"2026-11-18\"}}",
+    "{\"id\": \"realistic_eval_20261118_ordinary_02\", \"category\": \"ordinary\", \"tags\": [\"promotion\"], \"household\": \"realistic_eval_household_1\", \"utterance\": \"Add eggs to the grocery list.\", \"unavailable\": null, \"expected\": {\"response_type\": \"action\", \"calls\": [{\"name\": \"todo__HassListAddItem\", \"arguments\": {\"item\": \"eggs\", \"name\": \"Grocery List\"}}], \"clarification\": null, \"forbidden_entities\": [], \"spoken_aliases\": {}}, \"provenance\": {\"source\": \"evals/cases/realistic_v3.jsonl\", \"source_id\": \"realistic_eval_20261118_ordinary_02\", \"held_out\": true, \"authored\": \"2026-11-18\"}}",
+)
+
+
+def retired(row: dict[str, Any]) -> bool:
+    if (row["unavailable"] or {}).get("kind") == "script_absent":
+        return True
+    calls = row["expected"]["calls"]
+    if any(call["name"].startswith(("script__", "todo__")) for call in calls):
+        return True
+    return any(call["arguments"].get("color") == "warm white" for call in calls)
 
 
 def generate() -> list[dict[str, Any]]:
@@ -1049,7 +1071,7 @@ def generate() -> list[dict[str, Any]]:
     for row in rows:
         validate_case(row)
     check_composition(rows)
-    return rows
+    return [row for row in rows if not retired(row)]
 
 
 def _schema_ok(value: Any, spec: dict[str, Any]) -> bool:

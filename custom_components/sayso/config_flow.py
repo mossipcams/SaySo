@@ -65,6 +65,7 @@ from .const import (
     EMBEDDED_MODELS,
     MAX_TRACE_INTERACTIONS,
     PROMPT_FORMAT_COMPACT,
+    PROMPT_FORMAT_COMPACT_AREA,
     PROMPT_FORMAT_SAYSO,
 )
 from .inference import default_thread_count, entry_backend
@@ -122,7 +123,7 @@ def _select(values: list[str], *, custom: bool = False) -> SelectSelector:
 def _prompt_format_select() -> SelectSelector:
     return SelectSelector(
         SelectSelectorConfig(
-            options=[PROMPT_FORMAT_SAYSO, PROMPT_FORMAT_COMPACT],
+            options=[PROMPT_FORMAT_SAYSO, PROMPT_FORMAT_COMPACT, PROMPT_FORMAT_COMPACT_AREA],
             translation_key=CONF_PROMPT_FORMAT,
         )
     )

@@ -36,8 +36,10 @@ from .boundary import (
 )
 from .client import ChatCompletionResult, ToolCall
 from .const import (
+    COMPACT_PROMPT_FORMATS,
+    ABSENT_DEVICE_DENIAL,
     DEFAULT_PROMPT_FORMAT,
-    PROMPT_FORMAT_COMPACT,
+    PROMPT_FORMAT_COMPACT_AREA,
     DOMAIN,
     DOMAIN_PLURALS,
     ERROR_ACTION_FAILED,
@@ -72,6 +74,7 @@ from .compact_prompt import (
     plain_name,
     plain_to_namespaced,
     plain_tool_specs,
+    render_area_system_prompt,
     render_system_prompt,
     strip_tool_namespaces,
 )
@@ -155,6 +158,9 @@ async def async_setup_entry(
     async_add_entities([SaySoConversationEntity(config_entry)])
 
 
+NO_VALID_TARGETS_ERROR_TYPE = "no_valid_targets"
+
+
 @dataclass(slots=True)
 class _Turn:
     entry_id: str
@@ -174,7 +180,7 @@ class _Turn:
     @property
     def messages(self) -> list[dict[str, Any]]:
         messages = model_history(_chat_log_to_messages(self.chat_log.content))
-        if self.prompt_format == PROMPT_FORMAT_COMPACT:
+        if self.prompt_format in COMPACT_PROMPT_FORMATS:
             return self._compact_messages(messages)
         if self.area_context is None:
             return messages
@@ -211,12 +217,15 @@ class _Turn:
     def offered_tools(self, schema: CompiledToolSchema | None) -> Any:
         if schema is None:
             return None
-        if self.prompt_format == PROMPT_FORMAT_COMPACT:
+        if self.prompt_format in COMPACT_PROMPT_FORMATS:
             return plain_tool_specs(schema.tools)
         return schema.tools
 
     def offered_calls(self, tool_calls: list[ToolCall]) -> list[ToolCall]:
-        if self.prompt_format != PROMPT_FORMAT_COMPACT or self.complete_schema is None:
+        if (
+            self.prompt_format not in COMPACT_PROMPT_FORMATS
+            or self.complete_schema is None
+        ):
             return tool_calls
         namespaced = plain_to_namespaced(self.complete_schema.tools)
         return [
@@ -241,6 +250,8 @@ class _Turn:
         )
 
     def text(self, content: str | None) -> conversation.ConversationResult:
+        if (content or "").strip() == ABSENT_DEVICE_DENIAL:
+            return self.absent_device_denial()
         with self.trace.stage(Stage.RESPONSE) as span:
             self.chat_log.async_add_assistant_content_without_tools(
                 conversation.AssistantContent(agent_id=self.agent_id, content=content)
@@ -249,6 +260,22 @@ class _Turn:
             return conversation.async_get_result_from_chat_log(
                 self.user_input, self.chat_log
             )
+
+    def absent_device_denial(self) -> conversation.ConversationResult:
+        self.chat_log.async_add_assistant_content_without_tools(
+            conversation.AssistantContent(
+                agent_id=self.agent_id, content=ABSENT_DEVICE_DENIAL
+            )
+        )
+        return _error_result(
+            self.user_input,
+            self.chat_log,
+            ABSENT_DEVICE_DENIAL,
+            trace=self.trace,
+            stage=Stage.RESPONSE,
+            error_type=NO_VALID_TARGETS_ERROR_TYPE,
+            code=intent.IntentResponseErrorCode.NO_VALID_TARGETS,
+        )
 
     def boundary_failure(
         self,
@@ -646,11 +673,14 @@ class SaySoConversationEntity(
                     self.hass, llm_context.assistant, state.entity_id
                 )
             )
-            if turn.prompt_format == PROMPT_FORMAT_COMPACT:
+            if turn.prompt_format in COMPACT_PROMPT_FORMATS:
                 turn.compact_system = _compact_system_prompt(
                     self.hass,
                     turn.user_input,
                     llm_context.assistant,
+                    turn.area_context
+                    if turn.prompt_format == PROMPT_FORMAT_COMPACT_AREA
+                    else None,
                 )
             messages = turn.messages
             span.metadata["domain_hint"] = domain_hint
@@ -939,6 +969,7 @@ def _compact_system_prompt(
     hass: HomeAssistant,
     user_input: conversation.ConversationInput,
     assistant: str,
+    area: AreaContext | None,
 ) -> str:
     entities = [
         {
@@ -949,9 +980,10 @@ def _compact_system_prompt(
         }
         for entity in _grounding_home(hass, user_input, assistant).entities
     ]
-    return render_system_prompt(
-        {"entities": entities}, current_date_line(dt_util.now())
-    )
+    date_line = current_date_line(dt_util.now())
+    if area is None:
+        return render_system_prompt({"entities": entities}, date_line)
+    return render_area_system_prompt({"entities": entities}, date_line, area)
 
 
 def area_id_for(
@@ -1160,15 +1192,13 @@ def _error_result(
     *,
     trace: TraceContext | None = None,
     stage: Stage | str = Stage.SAYSO_REQUEST,
-    error_type: ErrorType = ErrorType.UNKNOWN,
+    error_type: ErrorType | str = ErrorType.UNKNOWN,
+    code: intent.IntentResponseErrorCode = intent.IntentResponseErrorCode.FAILED_TO_HANDLE,
 ) -> conversation.ConversationResult:
     if trace is not None:
         trace.fail(stage, error_type, speech)
     intent_response = intent.IntentResponse(language=user_input.language)
-    intent_response.async_set_error(
-        intent.IntentResponseErrorCode.FAILED_TO_HANDLE,
-        speech,
-    )
+    intent_response.async_set_error(code, speech)
     return conversation.ConversationResult(
         response=intent_response,
         conversation_id=chat_log.conversation_id,

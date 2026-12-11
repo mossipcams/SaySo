@@ -27,6 +27,8 @@ LLAMA_CPP_WHEEL_INDEX = "https://abetlen.github.io/llama-cpp-python/whl/cpu"
 CONF_PROMPT_FORMAT = "prompt_format"
 PROMPT_FORMAT_SAYSO = "sayso"
 PROMPT_FORMAT_COMPACT = "compact"
+PROMPT_FORMAT_COMPACT_AREA = "compact_area"
+COMPACT_PROMPT_FORMATS = frozenset({PROMPT_FORMAT_COMPACT, PROMPT_FORMAT_COMPACT_AREA})
 DEFAULT_PROMPT_FORMAT = PROMPT_FORMAT_COMPACT
 
 LEGACY_DEFAULT_MODEL_FILENAME = "SaySo-LFM-v11-Q4_K_M.gguf"
@@ -120,6 +122,7 @@ ERROR_MEDIA_NOT_PLAYING = "The {name} isn't playing."
 ERROR_MEDIA_NOT_PAUSED = "The {name} isn't paused."
 ERROR_TOOL_ITERATION_LIMIT = "I couldn't complete that action."
 ERROR_CANCELLED = "Okay."
+ABSENT_DEVICE_DENIAL = "I can't find that device. It may not be exposed to me."
 HELD_CALL_TTL = 300
 RETRY_WINDOW_TTL = 17.0
 DID_NOT_GET_THAT_REPLIES = frozenset(
