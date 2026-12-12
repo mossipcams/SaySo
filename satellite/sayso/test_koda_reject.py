@@ -20,6 +20,20 @@ class _LVAEvent:
     IDLE = "idle"
 
 
+def _pipeline_class() -> type:
+    return type(
+        "Pipeline",
+        (),
+        {
+            "wakeup": Mock(),
+            "handle_voice_event": Mock(),
+            "_tts_finished": Mock(),
+            "stop_listening": Mock(),
+            "handle_audio": Mock(),
+        },
+    )
+
+
 def _woken(monkeypatch: pytest.MonkeyPatch, tmp_path):
     model = ModuleType("aioesphomeapi.model")
     model.VoiceAssistantEventType = _EventType
@@ -27,26 +41,28 @@ def _woken(monkeypatch: pytest.MonkeyPatch, tmp_path):
     api_pb2.VoiceAssistantRequest = lambda **kw: ("request", kw)
     events = ModuleType("linux_voice_assistant.events")
     events.LVAEvent = _LVAEvent
+    standard = ModuleType("linux_voice_assistant.pipeline.standard")
+    verification = ModuleType("linux_voice_assistant.pipeline.wake_word_verification")
+    standard_cls = _pipeline_class()
+    standard.StandardPipeline = standard_cls
+    verification.WakeWordVerificationPipeline = _pipeline_class()
     for name, mod in (
         ("aioesphomeapi.model", model),
         ("aioesphomeapi.api_pb2", api_pb2),
         ("linux_voice_assistant.events", events),
+        ("linux_voice_assistant.pipeline.standard", standard),
+        ("linux_voice_assistant.pipeline.wake_word_verification", verification),
     ):
         monkeypatch.setitem(sys.modules, name, mod)
     from satellite.sayso.events import install_voice_handlers
 
     for p in ("a.wav", "f.wav", "u.wav"):
         (tmp_path / p).write_bytes(b"wav")
-    original_event = Mock()
+    original_event = standard_cls.handle_voice_event
     protocol = type(
         "P",
         (),
-        {
-            "wakeup": Mock(),
-            "handle_voice_event": original_event,
-            "_tts_finished": Mock(),
-            "stop": Mock(),
-        },
+        {"handle_message": Mock(), "send_messages": Mock()},
     )
     hook = Mock()
     install_voice_handlers(
@@ -58,44 +74,42 @@ def _woken(monkeypatch: pytest.MonkeyPatch, tmp_path):
         ),
         hook,
     )
-    sat = SimpleNamespace(
-        state=SimpleNamespace(muted=False),
-        _pipeline_active=False,
-        _timer_finished=False,
-        _timer_ring_start=None,
-        duck=Mock(),
-        unduck=Mock(),
-        _emit=Mock(),
-        _start_audio_streaming=Mock(),
-        handle_audio=Mock(),
-        send_messages=Mock(),
-        _is_streaming_audio=True,
-    )
+    pipeline = standard_cls()
+    pipeline.state = SimpleNamespace(muted=False)
+    pipeline._pipeline_active = False
+    pipeline._tts_played = False
+    pipeline._is_streaming_audio = True
+    pipeline.duck = Mock()
+    pipeline.unduck = Mock()
+    pipeline._emit = Mock()
+    pipeline._start_audio_streaming = Mock()
+    sat = SimpleNamespace(send_messages=Mock(), pipeline=pipeline)
+    pipeline._connection = sat
     sat._sayso_wake_token = token = object()
-    protocol.wakeup(sat, SimpleNamespace(wake_word="Koda"))
-    return protocol, sat, token, hook, original_event
+    pipeline.wakeup(SimpleNamespace(wake_word="Koda"))
+    return protocol, sat, pipeline, token, hook, original_event
 
 
 def test_reject_aborts_the_run_and_drops_its_events(monkeypatch, tmp_path):
-    protocol, sat, token, hook, original_event = _woken(monkeypatch, tmp_path)
+    protocol, sat, pipeline, token, hook, original_event = _woken(monkeypatch, tmp_path)
     protocol._sayso_reject_wake(sat, token, -20.0)
     sat.send_messages.assert_called_once_with([("request", {"start": False})])
-    assert sat._pipeline_active is False and sat._is_streaming_audio is False
+    assert pipeline._pipeline_active is False and pipeline._is_streaming_audio is False
     hook.rearm.assert_called_once()
-    protocol.handle_voice_event(sat, _EventType.VOICE_ASSISTANT_ERROR, {})
+    pipeline.handle_voice_event(_EventType.VOICE_ASSISTANT_ERROR, {})
     original_event.assert_not_called()
 
 
 def test_reject_after_stt_is_too_late(monkeypatch, tmp_path):
-    protocol, sat, token, hook, _ = _woken(monkeypatch, tmp_path)
-    sat._sayso_stt_done = True
+    protocol, sat, pipeline, token, hook, _ = _woken(monkeypatch, tmp_path)
+    pipeline._sayso_stt_done = True
     protocol._sayso_reject_wake(sat, token, -20.0)
     sat.send_messages.assert_not_called()
-    assert sat._pipeline_active is True
+    assert pipeline._pipeline_active is True
 
 
 def test_reject_from_an_older_wake_is_ignored(monkeypatch, tmp_path):
-    protocol, sat, _, hook, _ = _woken(monkeypatch, tmp_path)
+    protocol, sat, _, _, hook, _ = _woken(monkeypatch, tmp_path)
     protocol._sayso_reject_wake(sat, object(), -20.0)
     sat.send_messages.assert_not_called()
     hook.rearm.assert_not_called()

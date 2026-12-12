@@ -14,7 +14,7 @@ import pytest
 
 _PATCH_PATH = Path(__file__).resolve().parents[1] / "patches" / "0001-sayso-stable-device-name.patch"
 _PATCH_0002_PATH = Path(__file__).resolve().parents[1] / "patches" / "0002-lva-external-wake-provider.patch"
-_PATCH_0002_WAKE_HUNK = "@@ -831,55 +841,57 @@"
+_PATCH_0002_WAKE_HUNK = "@@ -1009,24 +1019,25 @@"
 
 
 def _satellite_cfg(
@@ -23,6 +23,24 @@ def _satellite_cfg(
     device_name: str = "sayso-living-room",
 ) -> SimpleNamespace:
     return SimpleNamespace(name=name, device_name=device_name)
+
+
+@pytest.fixture(autouse=True)
+def _upstream_microphone(monkeypatch: pytest.MonkeyPatch) -> None:
+    class ReconnectingRecorder:
+        def __init__(self, mic, n_channels, block_size, activity) -> None:
+            self._mic = mic
+            self._block_size = block_size
+
+        def _refresh_mic(self) -> None:
+            return None
+
+    package = ModuleType("linux_voice_assistant")
+    package.__path__ = []
+    microphone = ModuleType("linux_voice_assistant.microphone")
+    microphone.ReconnectingRecorder = ReconnectingRecorder
+    monkeypatch.setitem(sys.modules, "linux_voice_assistant", package)
+    monkeypatch.setitem(sys.modules, "linux_voice_assistant.microphone", microphone)
 
 
 def test_stable_device_name_patch_uses_cli_option_not_env() -> None:
@@ -38,11 +56,17 @@ def test_patch_0002_disables_builtin_wake_only_not_stop_word() -> None:
     assert "if state.disable_builtin_wake_word:\n                    continue" not in content
     assert "if not state.disable_builtin_wake_word:" in content
     assert (
+        "+                    if satellite is not None and not state.disable_builtin_wake_word:\n"
+        "                         satellite.pipeline.handle_audio(audio_chunk, audio_chunk_2)"
+    ) in content
+    assert (
         "+                    if not state.disable_builtin_wake_word:\n"
-        "+                        state.satellite.handle_audio(audio_chunk, audio_chunk_2)"
+        "+                        wake_word_running = gate_wake_words("
+    ) in content
+    assert (
+        "\n                     stopped, stop_word_running = process_stop_word(state, micro_inputs, stop_word_running)\n"
     ) in content
     assert "state.satellite.stop()" not in content
-    assert "# Always process to keep state correct" in content
 
 
 def _patch_0002_process_audio_wake_hunk_post_lines() -> list[str]:
@@ -72,7 +96,7 @@ def _process_audio_hunk_body_before_stop_tail(hunk_post_lines: list[str]) -> str
     lines: list[str] = []
     in_try_body = False
     for line in hunk_post_lines:
-        if "# Always process to keep state correct" in line:
+        if "stopped, stop_word_running = process_stop_word(" in line:
             break
         stripped = line.strip()
         if not in_try_body:
@@ -85,14 +109,11 @@ def _process_audio_hunk_body_before_stop_tail(hunk_post_lines: list[str]) -> str
 
 _LVA_STOP_WORD_TAIL = textwrap.dedent(
     """
-    stopped = False
-    stop_word.probability_cutoff = state.stop_word_threshold
-    for _micro_input in micro_inputs:
-        if stop_word.process_streaming(_micro_input):
-            stopped = True
+    stopped, stop_word_running = process_stop_word(state, micro_inputs, stop_word_running)
 
-    if stopped and (stop_word.id in state.active_wake_words) and not state.muted:
-        state.satellite.stop()
+    if stopped and state.stop_word_requests.active and not state.muted:
+        _LOGGER.debug("Stop word detected")
+        state.stop_word_requests.handle_detection()
     """
 ).strip("\n")
 
@@ -127,58 +148,54 @@ def _run_patched_wake_stop_control_flow(
 
     if satellite is None:
         satellite = Mock()
-    stop_word = Mock()
-    stop_word.id = "stop"
-    stop_word.process_streaming.side_effect = [stop_detected]
+    pipeline = getattr(satellite, "pipeline", None) or Mock()
+    wake_word = Mock()
+    stop_word_requests = Mock(active=True)
     state = SimpleNamespace(
         disable_builtin_wake_word=disable_builtin_wake_word,
         muted=muted,
-        stop_word=stop_word,
-        stop_word_threshold=0.5,
-        wake_word_1_threshold=0.5,
-        wake_word_2_threshold=0.5,
-        active_wake_words=["stop"],
-        refractory_seconds=0.0,
-        satellite=satellite,
+        stop_word_requests=stop_word_requests,
     )
-    wake_word = _MicroWakeWord()
-    wake_word.process_streaming = Mock(return_value=wake_activated)
-    wake_word.debug_probabilities = False
-    wake_word.probability_cutoff = 0.0
-
-    micro_features = Mock()
-    micro_features.process_streaming.return_value = [object()]
-    micro_inputs: list[object] = []
-    last_active = None
+    process_wake_words = Mock(
+        return_value=([(wake_word, Mock())] if wake_activated else [], None)
+    )
+    chunk = audio_chunk if audio_chunk is not None else b"chunk"
 
     namespace = {
         "state": state,
-        "channel_chunks": [b"", b""],
-        "n_channels": 1,
-        "audio_chunk": audio_chunk if audio_chunk is not None else b"chunk",
-        "micro_features": micro_features,
-        "micro_inputs": micro_inputs,
-        "has_oww": False,
+        "satellite": satellite,
+        "audio_chunk": chunk,
+        "audio_chunk_unprocessed": chunk,
+        "micro_features": Mock(process_streaming=Mock(return_value=[object()])),
+        "micro_inputs": [],
         "oww_features": None,
         "oww_inputs": [],
+        "has_oww": False,
         "wake_words": [wake_word],
-        "last_active": last_active,
+        "wake_word_running": False,
+        "last_active": None,
+        "stop_word_running": False,
+        "gate_wake_words": Mock(return_value=True),
+        "process_wake_words": process_wake_words,
+        "process_stop_word": Mock(return_value=(stop_detected, False)),
         "time": time,
         "MicroWakeWord": _MicroWakeWord,
         "OpenWakeWord": _OpenWakeWord,
         "_LOGGER": Mock(),
-        "stop_word": stop_word,
     }
     exec(compile(loop_source, "<patch-0002-process_audio-hunk>", "exec"), namespace)
 
-    stop = satellite.stop if hasattr(satellite, "stop") else Mock()
-    return satellite.wakeup, stop, satellite.handle_audio
+    return (
+        pipeline.wakeup,
+        stop_word_requests.handle_detection,
+        pipeline.handle_audio,
+    )
 
 
 def test_installed_lva_process_audio_guards_handle_audio_when_builtin_wake_disabled() -> None:
 
     guard = re.compile(
-        r"if not state\.disable_builtin_wake_word:\s*\n\s+state\.satellite\.handle_audio\("
+        r"if satellite is not None and not state\.disable_builtin_wake_word:\s*\n\s+satellite\.pipeline\.handle_audio\("
     )
     guard_msg = (
         "linux_voice_assistant.process_audio must guard handle_audio "
@@ -223,7 +240,7 @@ def test_patch_0002_handle_audio_still_runs_when_builtin_wake_enabled() -> None:
     )
 
     stop.assert_not_called()
-    handle_audio.assert_called_once_with(b"chunk", None)
+    handle_audio.assert_called_once_with(b"chunk", b"chunk")
 
 
 def test_launcher_passes_device_name_separate_from_friendly_name(
@@ -441,6 +458,7 @@ def test_launcher_keeps_wakeup_sound_out_of_stt(
     launcher.main()
 
     assert "--disable-built-in-wake-word" in sys.argv
+    assert sys.argv[sys.argv.index("--enable-sendspin-bridge") + 1] == "0"
     assert "--wakeup-sound" not in sys.argv
     assert "--listen-during-wake-sound" not in sys.argv
     preferences_index = sys.argv.index("--preferences-file")

@@ -30,6 +30,12 @@ DEFAULT_WAKE_SKIP_MS = 120
 WAKE_SPAN_MS = 1200
 
 
+def _satellite_pipeline(satellite: Any) -> Any:
+    if satellite is None or not hasattr(satellite, "pipeline"):
+        return None
+    return satellite.pipeline
+
+
 class _WakePhrase:
     def __init__(self, phrase: str) -> None:
         self.wake_word = phrase
@@ -143,7 +149,7 @@ class SaySoExternalWakeHook:
                 trim_index,
                 origin,
             )
-        if result.pcm and satellite is not None and hasattr(satellite, "handle_audio"):
+        if result.pcm and satellite is not None:
             satellite.handle_audio(result.pcm, None)
         self._detection_index = None
         return result
@@ -177,12 +183,12 @@ class SaySoExternalWakeHook:
             )
 
     def _forward_live(self, state: Any) -> None:
-        satellite = state.satellite if state is not None else None
-        if satellite is None or not getattr(satellite, "_is_streaming_audio", False):
+        pipeline = _satellite_pipeline(state.satellite if state is not None else None)
+        if pipeline is None or not pipeline._is_streaming_audio:
             return
         pending = self._ring.drain_after_cursor()
         if pending:
-            satellite.handle_audio(pending, None)
+            pipeline.handle_audio(pending, None)
 
     def _on_detection(self, detection: Detection) -> None:
         if (
@@ -209,7 +215,8 @@ class SaySoExternalWakeHook:
             self._miner.latest_detection_capture_id if self._miner is not None else None
         )
         satellite = self._get_satellite() if self._get_satellite else None
-        if satellite is None or getattr(satellite, "_pipeline_active", False):
+        pipeline = _satellite_pipeline(satellite)
+        if pipeline is None or pipeline.active:
             if self._miner is not None and capture_id is not None:
                 self._miner.publish_wake_outcome(
                     capture_id,
@@ -232,7 +239,7 @@ class SaySoExternalWakeHook:
                     lambda score: reject(token, score),
                 )
         try:
-            satellite.wakeup(_WakePhrase(detection.phrase))
+            pipeline.wakeup(_WakePhrase(detection.phrase))
         except Exception:
             _LOGGER.exception("Unexpected error forwarding SaySo wake detection")
 
