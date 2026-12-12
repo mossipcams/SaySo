@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.25.0](https://github.com/mossipcams/SaySo/compare/1.24.0...1.25.0) (2026-12-12)
+
+
+### Features
+
+* **evals:** v23 eval scope, compact_area prompt, absent-device denial ([c41c0cf](https://github.com/mossipcams/SaySo/commit/c41c0cfb62a6edff07aeaa72294dddb2fb8342e8))
+
+
+### Bug Fixes
+
+* **sayso:** stop VAD teardown from hanging config entry unload ([b442fcb](https://github.com/mossipcams/SaySo/commit/b442fcbc512918b342e4ccbe09f0fae7e4b92d82))
+
 ## [1.24.0](https://github.com/mossipcams/SaySo/compare/1.23.0...1.24.0) (2026-12-09)
 
 
