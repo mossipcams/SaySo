@@ -72,9 +72,15 @@ def _install(
     api_pb2.SubscribeVoiceAssistantRequest = subscribe_cls
     events = ModuleType("linux_voice_assistant.events")
     events.LVAEvent = _LVAEvent
+    standard = ModuleType("linux_voice_assistant.pipeline.standard")
+    verification = ModuleType("linux_voice_assistant.pipeline.wake_word_verification")
     monkeypatch.setitem(sys.modules, "aioesphomeapi.model", model)
     monkeypatch.setitem(sys.modules, "aioesphomeapi.api_pb2", api_pb2)
     monkeypatch.setitem(sys.modules, "linux_voice_assistant.events", events)
+    monkeypatch.setitem(sys.modules, "linux_voice_assistant.pipeline.standard", standard)
+    monkeypatch.setitem(
+        sys.modules, "linux_voice_assistant.pipeline.wake_word_verification", verification
+    )
 
     from satellite.sayso.events import install_voice_handlers
 
@@ -83,12 +89,19 @@ def _install(
 
     class VoiceSatelliteProtocol:
         def __init__(self) -> None:
-            self.state = SimpleNamespace(muted=False)
-            self._pipeline_active = False
             self.supported_features = 0b1011
 
         def handle_message(self, msg):
             return []
+
+        def send_messages(self, msgs):
+            sent.extend(msgs)
+
+    class _Pipeline:
+        def __init__(self, connection) -> None:
+            self._connection = connection
+            self.state = SimpleNamespace(muted=False)
+            self._pipeline_active = False
 
         def handle_voice_event(self, event_type, data) -> None:
             return None
@@ -96,7 +109,7 @@ def _install(
         def _tts_finished(self, *args, **kwargs) -> None:
             return None
 
-        def stop(self) -> None:
+        def stop_listening(self) -> None:
             return None
 
         def duck(self) -> None:
@@ -106,22 +119,27 @@ def _install(
             return None
 
         def _start_audio_streaming(self, phrase: str) -> None:
-            self.send_messages([request_cls(start=True, wake_word_phrase=phrase)])
+            request = request_cls(start=True, wake_word_phrase=phrase)
+            if getattr(self._connection, "_sayso_wake_audio_bytes", None) is not None:
+                request.wake_word_audio_bytes = 0
+                request.wake_word_id = ""
+            self._connection.send_messages([request])
             self._is_streaming_audio = True
-
-        def send_messages(self, msgs):
-            sent.extend(msgs)
 
         def handle_audio(self, chunk: bytes, chunk2=None) -> None:
             audio.append(chunk)
 
+    standard.StandardPipeline = type("StandardPipeline", (_Pipeline,), {})
+    verification.WakeWordVerificationPipeline = type(
+        "WakeWordVerificationPipeline", (_Pipeline,), {}
+    )
     install_voice_handlers(
         VoiceSatelliteProtocol,
         _sounds(tmp_path),
         hook,
         stt_capture=stt_capture,
     )
-    return VoiceSatelliteProtocol, sent, audio
+    return VoiceSatelliteProtocol, standard.StandardPipeline, sent, audio
 
 
 def _hook(preroll_ms: int = 1000, wake_skip_ms: int = 500) -> SaySoExternalWakeHook:
@@ -138,8 +156,8 @@ def _feed_detected_speech(hook: SaySoExternalWakeHook) -> None:
     hook.feed_pcm(state, np.full(POST_DETECTION, 2, dtype="<i2").tobytes())
 
 
-def _wake(protocol_cls, satellite) -> None:
-    protocol_cls.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+def _wake(pipeline_cls, connection) -> None:
+    pipeline_cls(connection).wakeup(SimpleNamespace(wake_word="Koda"))
 
 
 def _subscribe(protocol_cls, subscribe: bool, flags: int):
@@ -149,7 +167,7 @@ def _subscribe(protocol_cls, subscribe: bool, flags: int):
 
 
 def test_subscribe_with_wake_audio_flag_enables_mode(monkeypatch, tmp_path) -> None:
-    protocol_cls, _, _ = _install(monkeypatch, tmp_path, _hook())
+    protocol_cls, _, _, _ = _install(monkeypatch, tmp_path, _hook())
 
     satellite = _subscribe(protocol_cls, True, WAKE_FLAG_SUBSCRIPTION)
 
@@ -163,7 +181,7 @@ def test_subscribe_with_wake_audio_flag_enables_mode(monkeypatch, tmp_path) -> N
 def test_subscribe_without_wake_audio_flag_leaves_mode_off(
     monkeypatch, tmp_path, subscribe: bool, flags: int
 ) -> None:
-    protocol_cls, _, _ = _install(monkeypatch, tmp_path, _hook())
+    protocol_cls, _, _, _ = _install(monkeypatch, tmp_path, _hook())
 
     satellite = _subscribe(protocol_cls, subscribe, flags)
 
@@ -171,7 +189,7 @@ def test_subscribe_without_wake_audio_flag_leaves_mode_off(
 
 
 def test_resubscribe_without_flag_clears_wake_audio_mode(monkeypatch, tmp_path) -> None:
-    protocol_cls, _, _ = _install(monkeypatch, tmp_path, _hook())
+    protocol_cls, _, _, _ = _install(monkeypatch, tmp_path, _hook())
     satellite = _subscribe(protocol_cls, True, WAKE_FLAG_SUBSCRIPTION)
 
     list(satellite.handle_message(_Subscribe(False, WAKE_FLAG_SUBSCRIPTION)))
@@ -180,7 +198,7 @@ def test_resubscribe_without_flag_clears_wake_audio_mode(monkeypatch, tmp_path) 
 
 
 def test_feature_flags_advertise_wake_word_audio(monkeypatch, tmp_path) -> None:
-    protocol_cls, _, _ = _install(monkeypatch, tmp_path, _hook())
+    protocol_cls, _, _, _ = _install(monkeypatch, tmp_path, _hook())
 
     satellite = protocol_cls()
 
@@ -191,11 +209,11 @@ def test_feature_flags_advertise_wake_word_audio(monkeypatch, tmp_path) -> None:
 def test_wake_audio_mode_sends_span_then_command_without_primer(monkeypatch, tmp_path) -> None:
     hook = _hook()
     _feed_detected_speech(hook)
-    protocol_cls, sent, audio = _install(monkeypatch, tmp_path, hook)
+    protocol_cls, pipeline_cls, sent, audio = _install(monkeypatch, tmp_path, hook)
     satellite = _subscribe(protocol_cls, True, WAKE_FLAG_SUBSCRIPTION)
     sent.clear()
 
-    _wake(protocol_cls, satellite)
+    _wake(pipeline_cls, satellite)
 
     assert len(sent) == 1
     assert sent[0].start is True
@@ -213,11 +231,11 @@ def test_wake_audio_mode_sends_span_then_command_without_primer(monkeypatch, tmp
 def test_wake_audio_mode_span_is_bytes_streamed_before_detection(monkeypatch, tmp_path) -> None:
     hook = _hook()
     _feed_detected_speech(hook)
-    protocol_cls, sent, audio = _install(monkeypatch, tmp_path, hook)
+    protocol_cls, pipeline_cls, sent, audio = _install(monkeypatch, tmp_path, hook)
     satellite = _subscribe(protocol_cls, True, WAKE_FLAG_SUBSCRIPTION)
     sent.clear()
 
-    _wake(protocol_cls, satellite)
+    _wake(pipeline_cls, satellite)
 
     assert sent[0].wake_word_audio_bytes == len(audio[0]) == 1200 * 16000 * 2 // 1000
 
@@ -225,10 +243,10 @@ def test_wake_audio_mode_span_is_bytes_streamed_before_detection(monkeypatch, tm
 def test_wake_audio_mode_off_keeps_primer_and_preroll(monkeypatch, tmp_path) -> None:
     hook = _hook(preroll_ms=1000, wake_skip_ms=500)
     _feed_detected_speech(hook)
-    protocol_cls, sent, audio = _install(monkeypatch, tmp_path, hook)
+    protocol_cls, pipeline_cls, sent, audio = _install(monkeypatch, tmp_path, hook)
     satellite = protocol_cls()
 
-    _wake(protocol_cls, satellite)
+    _wake(pipeline_cls, satellite)
 
     assert len(sent) == 1
     assert not hasattr(sent[0], "wake_word_audio_bytes")
@@ -244,10 +262,12 @@ def test_wake_audio_mode_records_wake_audio_ms_in_capture(monkeypatch, tmp_path)
     hook = _hook()
     _feed_detected_speech(hook)
     capture = MagicMock()
-    protocol_cls, _, _ = _install(monkeypatch, tmp_path, hook, stt_capture=capture)
+    protocol_cls, pipeline_cls, _, _ = _install(
+        monkeypatch, tmp_path, hook, stt_capture=capture
+    )
     satellite = _subscribe(protocol_cls, True, WAKE_FLAG_SUBSCRIPTION)
 
-    _wake(protocol_cls, satellite)
+    _wake(pipeline_cls, satellite)
 
     assert capture.begin_command.call_args.kwargs["wake_audio_ms"] == 1200
 
@@ -256,9 +276,11 @@ def test_wake_audio_mode_off_records_zero_wake_audio_ms(monkeypatch, tmp_path) -
     hook = _hook()
     _feed_detected_speech(hook)
     capture = MagicMock()
-    protocol_cls, _, _ = _install(monkeypatch, tmp_path, hook, stt_capture=capture)
+    protocol_cls, pipeline_cls, _, _ = _install(
+        monkeypatch, tmp_path, hook, stt_capture=capture
+    )
 
-    _wake(protocol_cls, protocol_cls())
+    _wake(pipeline_cls, protocol_cls())
 
     assert capture.begin_command.call_args.kwargs["wake_audio_ms"] == 0
 
@@ -285,54 +307,16 @@ def test_real_protobuf_start_request_carries_wake_word_audio_bytes(
     if "wake_word_audio_bytes" not in api_pb2.VoiceAssistantRequest.DESCRIPTOR.fields_by_name:
         pytest.skip("aioesphomeapi < 46 has no wake_word_audio_bytes field")
 
-    events = ModuleType("linux_voice_assistant.events")
-    events.LVAEvent = _LVAEvent
-    monkeypatch.setitem(sys.modules, "linux_voice_assistant.events", events)
-    from satellite.sayso.events import install_voice_handlers
-
     hook = _hook()
     _feed_detected_speech(hook)
-    sent: list = []
-    audio: list[bytes] = []
-
-    class VoiceSatelliteProtocol:
-        def __init__(self) -> None:
-            self.state = SimpleNamespace(muted=False)
-            self._pipeline_active = False
-            self.supported_features = 0
-
-        def handle_message(self, msg):
-            return []
-
-        def handle_voice_event(self, event_type, data) -> None:
-            return None
-
-        def _tts_finished(self, *args, **kwargs) -> None:
-            return None
-
-        def stop(self) -> None:
-            return None
-
-        def duck(self) -> None:
-            return None
-
-        def _emit(self, *args) -> None:
-            return None
-
-        def _start_audio_streaming(self, phrase: str) -> None:
-            self.send_messages(
-                [api_pb2.VoiceAssistantRequest(start=True, wake_word_phrase=phrase)]
-            )
-            self._is_streaming_audio = True
-
-        def send_messages(self, msgs):
-            sent.extend(msgs)
-
-        def handle_audio(self, chunk: bytes, chunk2=None) -> None:
-            audio.append(chunk)
-
-    install_voice_handlers(VoiceSatelliteProtocol, _sounds(tmp_path), hook)
-    satellite = VoiceSatelliteProtocol()
+    protocol_cls, pipeline_cls, sent, _ = _install(
+        monkeypatch,
+        tmp_path,
+        hook,
+        request_cls=api_pb2.VoiceAssistantRequest,
+        subscribe_cls=api_pb2.SubscribeVoiceAssistantRequest,
+    )
+    satellite = protocol_cls()
     list(
         satellite.handle_message(
             api_pb2.SubscribeVoiceAssistantRequest(
@@ -341,7 +325,7 @@ def test_real_protobuf_start_request_carries_wake_word_audio_bytes(
         )
     )
 
-    VoiceSatelliteProtocol.wakeup(satellite, SimpleNamespace(wake_word="Koda"))
+    _wake(pipeline_cls, satellite)
 
     wire = api_pb2.VoiceAssistantRequest.FromString(sent[0].SerializeToString())
     command = model.VoiceAssistantCommand.from_pb(wire)
@@ -350,4 +334,3 @@ def test_real_protobuf_start_request_carries_wake_word_audio_bytes(
     assert command.wake_word_audio is not None
     assert command.wake_word_audio.audio_bytes == SPAN_BYTES
     assert command.wake_word_audio.wake_word_id == "koda"
-    assert command.audio_settings.volume_multiplier == 1.0

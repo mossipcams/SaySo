@@ -113,6 +113,19 @@ jobs:
           git -C .lva apply --verbose "$GITHUB_WORKSPACE/satellite/patches/0001-sayso-stable-device-name.patch"
           git -C .lva apply --verbose "$GITHUB_WORKSPACE/satellite/patches/0002-lva-external-wake-provider.patch"
 
+      - name: Install patched linux-voice-assistant
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmpv2 libpulse0 pulseaudio
+          python -m pip install ./.lva
+
+      - name: Start PulseAudio for soundcard
+        run: |
+          pulseaudio --daemonize=yes --exit-idle-time=-1 -n \
+            -L "module-native-protocol-unix auth-anonymous=1 socket=${RUNNER_TEMP}/pulse.sock" \
+            -L module-null-sink
+          echo "PULSE_SERVER=unix:${RUNNER_TEMP}/pulse.sock" >> "${GITHUB_ENV}"
+
       - name: Run satellite tests
         env:
           SAYSO_LVA_SRC: ${{ github.workspace }}/.lva

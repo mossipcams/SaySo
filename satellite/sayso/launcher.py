@@ -94,6 +94,8 @@ def main() -> None:
         "--continue-conversation-delay",
         str(cfg.wake_word.post_tts_cooldown_ms / 1000.0),
         "--disable-peripheral-api",
+        "--enable-sendspin-bridge",
+        "0",
         "--disable-built-in-wake-word",
         "--pipeline-ended-sound",
         "",

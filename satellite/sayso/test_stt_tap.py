@@ -27,6 +27,7 @@ class _LVAEvent:
 class _Satellite:
     def __init__(self) -> None:
         self.sent: list[bytes] = []
+        self._connection = SimpleNamespace()
         self.state = SimpleNamespace(
             muted=False,
             tts_player=SimpleNamespace(play=Mock()),
@@ -55,15 +56,34 @@ def _install(monkeypatch: pytest.MonkeyPatch, capture: SttAudioRecorder):
     events.LVAEvent = _LVAEvent
     monkeypatch.setitem(sys.modules, "aioesphomeapi.model", model)
     monkeypatch.setitem(sys.modules, "linux_voice_assistant.events", events)
+    standard = ModuleType("linux_voice_assistant.pipeline.standard")
+    verification = ModuleType("linux_voice_assistant.pipeline.wake_word_verification")
+    monkeypatch.setitem(sys.modules, "linux_voice_assistant.pipeline.standard", standard)
+    monkeypatch.setitem(
+        sys.modules, "linux_voice_assistant.pipeline.wake_word_verification", verification
+    )
+
+    def _pipeline_class(name: str) -> type:
+        return type(
+            name,
+            (),
+            {
+                "handle_voice_event": Mock(),
+                "_tts_finished": Mock(),
+                "stop_listening": Mock(),
+                "handle_audio": _Satellite.handle_audio,
+            },
+        )
+
+    standard.StandardPipeline = _pipeline_class("StandardPipeline")
+    verification.WakeWordVerificationPipeline = _pipeline_class("WakeWordVerificationPipeline")
 
     protocol = type(
         "VoiceSatelliteProtocol",
         (),
         {
-            "handle_voice_event": Mock(),
-            "_tts_finished": Mock(),
-            "stop": Mock(),
-            "handle_audio": _Satellite.handle_audio,
+            "handle_message": Mock(),
+            "send_messages": Mock(),
         },
     )
     install_voice_handlers(
@@ -72,7 +92,7 @@ def _install(monkeypatch: pytest.MonkeyPatch, capture: SttAudioRecorder):
         None,
         stt_capture=capture,
     )
-    return protocol
+    return standard.StandardPipeline
 
 
 def _read_wav(path: Path) -> np.ndarray:
@@ -85,14 +105,14 @@ def test_wav_is_byte_exact_to_what_handle_audio_sent(
 ) -> None:
     capture = SttAudioRecorder(tmp_path, sample_rate=16000)
     capture.start()
-    protocol = _install(monkeypatch, capture)
+    pipeline = _install(monkeypatch, capture)
     try:
         satellite = _Satellite()
-        protocol.wakeup(satellite, SimpleNamespace(wake_word="SaySo"))
+        pipeline.wakeup(satellite, SimpleNamespace(wake_word="SaySo"))
 
         pcm = np.arange(1600, dtype="<i2")
-        protocol.handle_audio(satellite, pcm.tobytes())
-        protocol.handle_voice_event(
+        pipeline.handle_audio(satellite, pcm.tobytes())
+        pipeline.handle_voice_event(
             satellite, _EventType.VOICE_ASSISTANT_STT_END, {"text": "turn on the light"}
         )
         capture.flush(timeout=2.0)
@@ -111,14 +131,14 @@ def test_empty_transcript_produces_a_failure_wav(
 ) -> None:
     capture = SttAudioRecorder(tmp_path, sample_rate=16000)
     capture.start()
-    protocol = _install(monkeypatch, capture)
+    pipeline = _install(monkeypatch, capture)
     try:
         satellite = _Satellite()
-        protocol.wakeup(satellite, SimpleNamespace(wake_word="SaySo"))
-        protocol.handle_audio(
+        pipeline.wakeup(satellite, SimpleNamespace(wake_word="SaySo"))
+        pipeline.handle_audio(
             satellite, np.full(500, 7, dtype="<i2").tobytes()
         )
-        protocol.handle_voice_event(
+        pipeline.handle_voice_event(
             satellite, _EventType.VOICE_ASSISTANT_STT_END, {"text": "  "}
         )
         capture.flush(timeout=2.0)
@@ -136,10 +156,10 @@ def test_tap_stops_when_capture_not_started(
 ) -> None:
     capture = SttAudioRecorder(tmp_path, sample_rate=16000)
     capture.start()
-    protocol = _install(monkeypatch, capture)
+    pipeline = _install(monkeypatch, capture)
     try:
         satellite = _Satellite()
-        protocol.handle_audio(satellite, np.zeros(100, dtype="<i2").tobytes())
+        pipeline.handle_audio(satellite, np.zeros(100, dtype="<i2").tobytes())
         capture.flush(timeout=1.0)
     finally:
         capture.stop()
@@ -151,12 +171,12 @@ def test_aborted_turn_still_writes_a_failure_wav(
 ) -> None:
     capture = SttAudioRecorder(tmp_path, sample_rate=16000)
     capture.start()
-    protocol = _install(monkeypatch, capture)
+    pipeline = _install(monkeypatch, capture)
     try:
         satellite = _Satellite()
-        protocol.wakeup(satellite, SimpleNamespace(wake_word="SaySo"))
-        protocol.handle_audio(satellite, np.full(300, 4, dtype="<i2").tobytes())
-        protocol._tts_finished(satellite)
+        pipeline.wakeup(satellite, SimpleNamespace(wake_word="SaySo"))
+        pipeline.handle_audio(satellite, np.full(300, 4, dtype="<i2").tobytes())
+        pipeline._tts_finished(satellite)
         capture.flush(timeout=2.0)
     finally:
         capture.stop()

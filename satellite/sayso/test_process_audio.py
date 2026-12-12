@@ -23,6 +23,36 @@ from sayso.wake.capture import gain_scalar_from_db
 from sayso.wake.hook import SaySoExternalWakeHook
 from sayso.wake.livekit import HOP_SAMPLES, WINDOW_SAMPLES
 
+
+@pytest.fixture(autouse=True)
+def _upstream_microphone(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    class ReconnectingRecorder:
+        def __init__(self, mic, n_channels, block_size, activity) -> None:
+            self._mic = mic
+            self._n_channels = n_channels
+            self._block_size = block_size
+            self._activity = activity
+            self._next_mic = mic
+
+        def _refresh_mic(self) -> None:
+            self._mic = self._next_mic
+
+    microphone = ModuleType("linux_voice_assistant.microphone")
+    microphone.ReconnectingRecorder = ReconnectingRecorder
+    monkeypatch.setitem(sys.modules, "linux_voice_assistant.microphone", microphone)
+    return microphone
+
+
+def _v221_satellite(*, active: bool = False, streaming: bool = False) -> SimpleNamespace:
+    pipeline = SimpleNamespace(
+        active=active,
+        _is_streaming_audio=streaming,
+        wakeup=MagicMock(),
+        handle_audio=MagicMock(),
+    )
+    return SimpleNamespace(pipeline=pipeline)
+
+
 def _install_external_wake_module(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     external_wake = ModuleType("linux_voice_assistant.external_wake")
     external_wake.set_provider = MagicMock()
@@ -47,7 +77,7 @@ def test_external_wake_hook_forwards_detection_to_satellite_wakeup() -> None:
     provider = MagicMock(available=True)
     provider.predict_window.return_value = Detection("hey sayso", 0.9, 1.0)
     hook = SaySoExternalWakeHook(provider)
-    satellite = SimpleNamespace(_pipeline_active=False, wakeup=MagicMock())
+    satellite = _v221_satellite()
     state = SimpleNamespace(satellite=satellite)
     hook.start()
     try:
@@ -59,13 +89,13 @@ def test_external_wake_hook_forwards_detection_to_satellite_wakeup() -> None:
             fed += 512
             time.sleep(0.01)
         deadline = time.monotonic() + 1.0
-        while time.monotonic() < deadline and not satellite.wakeup.called:
+        while time.monotonic() < deadline and not satellite.pipeline.wakeup.called:
             time.sleep(0.01)
     finally:
         hook.shutdown()
 
-    satellite.wakeup.assert_called()
-    assert satellite.wakeup.call_args.args[0].wake_word == "hey sayso"
+    satellite.pipeline.wakeup.assert_called()
+    assert satellite.pipeline.wakeup.call_args.args[0].wake_word == "hey sayso"
 
 
 def test_external_wake_hook_does_not_reset_while_suspended() -> None:
@@ -232,10 +262,11 @@ def test_install_wraps_process_audio_and_forces_native_recorder_rate() -> None:
             channels_seen.append(channels)
             return _FakeRecorder(samplerate, channels, blocksize)
 
-    def fake_process_audio(state, mic, blocksize):
+    def fake_process_audio(state, mic, blocksize, microphone_activity):
         with mic.recorder(samplerate=16000, channels=state.channels, blocksize=blocksize) as mic_in:
             mic_in.record(blocksize)
         state.calls.append(blocksize)
+        state.activities.append(microphone_activity)
 
     lva_main = ModuleType("linux_voice_assistant.__main__")
     lva_main.process_audio = fake_process_audio
@@ -244,12 +275,14 @@ def test_install_wraps_process_audio_and_forces_native_recorder_rate() -> None:
         lva_main, capture_rate=44100, gain_db=0.0, channels=1
     )
 
-    state = SimpleNamespace(channels=1, calls=[])
-    lva_main.process_audio(state, _Mic(), 1024)
+    state = SimpleNamespace(channels=1, calls=[], activities=[])
+    activity = object()
+    lva_main.process_audio(state, _Mic(), 1024, activity)
 
     assert recorded_rates == [44100]
     assert channels_seen == [1]
     assert state.calls == [1024]
+    assert state.activities == [activity]
 
 
 def test_install_restores_original_recorder_after_run() -> None:
@@ -262,7 +295,7 @@ def test_install_restores_original_recorder_after_run() -> None:
         def recorder(self, *args, **kwargs):
             return self._orig(*args, **kwargs)
 
-    def fake_process_audio(state, mic, blocksize):
+    def fake_process_audio(state, mic, blocksize, microphone_activity):
         return None
 
     lva_main = ModuleType("linux_voice_assistant.__main__")
@@ -271,7 +304,7 @@ def test_install_restores_original_recorder_after_run() -> None:
 
     mic = _Mic()
     original = mic.recorder
-    lva_main.process_audio(SimpleNamespace(), mic, 1024)
+    lva_main.process_audio(SimpleNamespace(), mic, 1024, object())
     assert mic.recorder == original
 
 
@@ -304,7 +337,7 @@ class _FakeServerState:
 
 def _install_and_pin(*, auto_gain: int = 0, noise_suppression: int = 0) -> _FakeServerState:
     lva_main = ModuleType("linux_voice_assistant.__main__")
-    lva_main.process_audio = lambda state, mic, blocksize: None
+    lva_main.process_audio = lambda state, mic, blocksize, microphone_activity: None
     install_native_rate_capture(
         lva_main,
         capture_rate=44100,
@@ -314,7 +347,7 @@ def _install_and_pin(*, auto_gain: int = 0, noise_suppression: int = 0) -> _Fake
         noise_suppression=noise_suppression,
     )
     state = _FakeServerState()
-    lva_main.process_audio(state, SimpleNamespace(recorder=Mock()), 1024)
+    lva_main.process_audio(state, SimpleNamespace(recorder=Mock()), 1024, object())
     return state
 
 
@@ -343,3 +376,105 @@ def test_configured_agc_and_ns_are_what_upstream_reads() -> None:
     assert state.preferences.mic_noise_suppression == 2
     state.persist_mic_gain(31)
     assert state.preferences.mic_auto_gain == 3
+
+
+def test_install_fails_loudly_when_upstream_recorder_class_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "linux_voice_assistant.microphone", ModuleType("linux_voice_assistant.microphone"))
+    lva_main = ModuleType("linux_voice_assistant.__main__")
+    lva_main.process_audio = lambda state, mic, blocksize, microphone_activity: None
+    with pytest.raises(ImportError):
+        install_native_rate_capture(lva_main, capture_rate=44100, gain_db=0.0, channels=1)
+
+
+def test_install_fails_loudly_when_upstream_refresh_hook_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ReconnectingRecorder:
+        pass
+
+    microphone = ModuleType("linux_voice_assistant.microphone")
+    microphone.ReconnectingRecorder = ReconnectingRecorder
+    monkeypatch.setitem(sys.modules, "linux_voice_assistant.microphone", microphone)
+    lva_main = ModuleType("linux_voice_assistant.__main__")
+    lva_main.process_audio = lambda state, mic, blocksize, microphone_activity: None
+    with pytest.raises(AttributeError):
+        install_native_rate_capture(lva_main, capture_rate=44100, gain_db=0.0, channels=1)
+
+
+def test_reconnect_after_device_refresh_rewraps_the_new_recorder(
+    _upstream_microphone: ModuleType,
+) -> None:
+    lva_main = ModuleType("linux_voice_assistant.__main__")
+    lva_main.process_audio = lambda state, mic, blocksize, microphone_activity: None
+    install_native_rate_capture(lva_main, capture_rate=44100, gain_db=0.0, channels=1)
+
+    recorder = _upstream_microphone.ReconnectingRecorder(
+        SimpleNamespace(recorder=Mock()), 1, 320, object()
+    )
+    new_mic = SimpleNamespace(
+        recorder=Mock(return_value=_FakeRecorder(44100, 1, 320))
+    )
+    recorder._next_mic = new_mic
+    recorder._refresh_mic()
+
+    assert recorder._mic is new_mic
+    wrapped = recorder._mic.recorder(samplerate=16000, channels=1, blocksize=320)
+    assert isinstance(wrapped, _ResamplingRecorder)
+
+
+def test_live_audio_is_forwarded_to_a_streaming_pipeline() -> None:
+    provider = MagicMock(available=True, predict_window=MagicMock(return_value=None))
+    hook = SaySoExternalWakeHook(provider)
+    satellite = _v221_satellite(streaming=True)
+    pcm = np.full(512, 7, dtype="<i2").tobytes()
+
+    hook.feed_pcm(SimpleNamespace(satellite=satellite), pcm)
+
+    satellite.pipeline.handle_audio.assert_called_once()
+    assert satellite.pipeline.handle_audio.call_args.args[0] == pcm
+
+
+def test_live_audio_is_not_forwarded_when_the_pipeline_is_not_streaming() -> None:
+    provider = MagicMock(available=True, predict_window=MagicMock(return_value=None))
+    hook = SaySoExternalWakeHook(provider)
+    satellite = _v221_satellite(streaming=False)
+
+    hook.feed_pcm(SimpleNamespace(satellite=satellite), np.zeros(512, dtype="<i2").tobytes())
+
+    satellite.pipeline.handle_audio.assert_not_called()
+
+
+def test_wake_detection_is_suppressed_while_the_pipeline_is_active() -> None:
+    hook = SaySoExternalWakeHook(MagicMock(available=True))
+    satellite = _v221_satellite(active=True)
+    hook.bind_satellite(lambda: satellite)
+
+    hook._on_detection(Detection("hey sayso", 0.9, 1.0))
+
+    satellite.pipeline.wakeup.assert_not_called()
+
+
+def test_wake_detection_is_ignored_while_the_satellite_has_no_pipeline_yet() -> None:
+    hook = SaySoExternalWakeHook(MagicMock(available=True))
+    satellite = SimpleNamespace()
+    hook.bind_satellite(lambda: satellite)
+    pcm = np.zeros(512, dtype="<i2").tobytes()
+
+    hook.feed_pcm(SimpleNamespace(satellite=satellite), pcm)
+    hook._on_detection(Detection("hey sayso", 0.9, 1.0))
+
+    assert not hasattr(satellite, "_sayso_wake_capture_id")
+
+
+def test_flush_preroll_hands_the_pcm_to_the_pipeline_it_is_given() -> None:
+    hook = SaySoExternalWakeHook(MagicMock(available=True), preroll_ms=2000)
+    pipeline = MagicMock()
+    hook._ring.append(np.arange(1, 32001, dtype="<i2").tobytes())
+    hook._detection_index = 32000
+
+    result = hook.flush_preroll(pipeline)
+
+    assert result.pcm
+    pipeline.handle_audio.assert_called_once_with(result.pcm, None)

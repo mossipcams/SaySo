@@ -1,8 +1,8 @@
 diff --git a/linux_voice_assistant/__main__.py b/linux_voice_assistant/__main__.py
-index bb86eb3..cc703b8 100644
+index dbd7077..fec1010 100644
 --- a/linux_voice_assistant/__main__.py
 +++ b/linux_voice_assistant/__main__.py
-@@ -52,6 +52,10 @@ async def main() -> None:
+@@ -73,6 +73,10 @@ async def main() -> None:
          "--name",
          help="Real name for the device",
      )
@@ -12,13 +12,13 @@ index bb86eb3..cc703b8 100644
 +    )
      parser.add_argument(
          "--audio-input-device",
-         help="Name for the audio input device (see --list-input-devices)",
-@@ -334,6 +338,8 @@ async def main() -> None:
+         help="Name (or a part of it) of the audio input device, see --list-input-devices. Microphones are searched first, then monitor sources. "
+@@ -454,6 +458,8 @@ async def main() -> None:
          friendly_name = args.name
  
      device_name = f"lva-{mac_address_clean}"
 +    if args.device_name:
 +        device_name = args.device_name
  
-     _LOGGER.info("Device name: %s", device_name)
- 
+     # Resolve and check the preferences and encryption key paths
+     preferences_path = Path(args.preferences_file)

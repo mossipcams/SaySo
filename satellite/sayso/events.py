@@ -116,20 +116,6 @@ def _event_type(source: Any, name: str) -> Any:
     return getattr(source, name, object())
 
 
-def _with_unity_audio_settings(msgs: Any) -> list[Any]:
-    from aioesphomeapi.api_pb2 import VoiceAssistantRequest
-
-    msgs = list(msgs)
-    for msg in msgs:
-        if (
-            isinstance(msg, VoiceAssistantRequest)
-            and msg.start
-            and not msg.HasField("audio_settings")
-        ):
-            msg.audio_settings.volume_multiplier = 1.0
-    return msgs
-
-
 def _with_wake_word_audio_bytes(self: Any, msgs: list[Any]) -> list[Any]:
     pending = getattr(self, "_sayso_wake_audio_bytes", None)
     if pending is None:
@@ -138,8 +124,9 @@ def _with_wake_word_audio_bytes(self: Any, msgs: list[Any]) -> list[Any]:
 
     for msg in msgs:
         if isinstance(msg, VoiceAssistantRequest) and msg.start:
-            msg.wake_word_audio_bytes = pending
-            msg.wake_word_id = msg.wake_word_phrase.lower().replace(" ", "_")
+            if not msg.wake_word_audio_bytes:
+                msg.wake_word_audio_bytes = pending
+                msg.wake_word_id = msg.wake_word_phrase.lower().replace(" ", "_")
             self._sayso_wake_audio_bytes = None
             break
     return msgs
@@ -156,6 +143,10 @@ def install_voice_handlers(
 ) -> None:
     from aioesphomeapi.model import VoiceAssistantEventType
     from linux_voice_assistant.events import LVAEvent
+    from linux_voice_assistant.pipeline.standard import StandardPipeline
+    from linux_voice_assistant.pipeline.wake_word_verification import (
+        WakeWordVerificationPipeline,
+    )
 
     event_stt_vad_end = _event_type(
         VoiceAssistantEventType, "VOICE_ASSISTANT_STT_VAD_END"
@@ -170,19 +161,13 @@ def install_voice_handlers(
     event_tts_end = _event_type(VoiceAssistantEventType, "VOICE_ASSISTANT_TTS_END")
     event_error = _event_type(VoiceAssistantEventType, "VOICE_ASSISTANT_ERROR")
 
-    original_handle_voice_event: Callable[..., None] = protocol.handle_voice_event
-    original_tts_finished: Callable[..., None] = protocol._tts_finished
-    original_stop: Callable[..., None] = protocol.stop
-    original_handle_audio: Callable[..., None] = getattr(
-        protocol, "handle_audio", lambda self, data, data2=None: None
-    )
     trace = tracer if tracer is not None else SatelliteTracer()
 
     def _run_id() -> str:
         return f"cmd-{int(time.monotonic() * 1000)}-{next(_capture_counter)}"
 
     def _start_capture(self: Any, phrase: str, wake_audio_ms: int = 0) -> None:
-        wake_capture_id = getattr(self, "_sayso_wake_capture_id", None)
+        wake_capture_id = getattr(self._connection, "_sayso_wake_capture_id", None)
         if wake_miner is not None and wake_capture_id:
             wake_miner.publish_wake_outcome(
                 wake_capture_id,
@@ -206,9 +191,10 @@ def install_voice_handlers(
         run_id = getattr(self, "_sayso_capture_id", None)
         if run_id is None:
             return
-        wake_capture_id = getattr(self, "_sayso_wake_capture_id", None)
+        connection = self._connection
+        wake_capture_id = getattr(connection, "_sayso_wake_capture_id", None)
         self._sayso_capture_id = None
-        self._sayso_wake_capture_id = None
+        connection._sayso_wake_capture_id = None
         stt_capture.end_command(
             run_id,
             transcript=transcript,
@@ -228,7 +214,7 @@ def install_voice_handlers(
     def _cancel_vad_warmup(self: Any) -> None:
         self._sayso_vad_warmup_token = None
 
-    def wakeup(self, wake_word) -> None:
+    def wakeup(self, wake_word, detection=None) -> None:
         if self.state.muted:
             return
         if self._pipeline_active:
@@ -238,6 +224,7 @@ def install_voice_handlers(
             _LOGGER.debug("Ignoring wake word - response playback still in flight")
             return
 
+        connection = self._connection
         self._sayso_vetoed = False
         self._sayso_run_requested = False
         self._sayso_stt_done = False
@@ -251,8 +238,6 @@ def install_voice_handlers(
         if wake_hook is not None:
             wake_hook.suspend()
 
-        self._timer_finished = False
-        self._timer_ring_start = None
         self._pipeline_active = True
         self._emit(LVAEvent.WAKE_WORD_DETECTED)
         wake_led.flash()
@@ -272,7 +257,7 @@ def install_voice_handlers(
         def _abandon(reason: str) -> None:
             if not _claim():
                 return
-            wake_capture_id = getattr(self, "_sayso_wake_capture_id", None)
+            wake_capture_id = getattr(connection, "_sayso_wake_capture_id", None)
             if wake_miner is not None and wake_capture_id:
                 wake_miner.publish_wake_outcome(
                     wake_capture_id,
@@ -280,7 +265,7 @@ def install_voice_handlers(
                     suppressed=True,
                     reason=reason,
                 )
-                self._sayso_wake_capture_id = None
+                connection._sayso_wake_capture_id = None
             _LOGGER.warning("Abandoning wake before microphone open: %s", reason)
             self._pipeline_active = False
             unduck = getattr(self, "unduck", None)
@@ -303,7 +288,7 @@ def install_voice_handlers(
                 return
             wake_audio = (
                 wake_hook.take_wake_audio()
-                if wake_hook is not None and getattr(self, "_sayso_wake_audio", False)
+                if wake_hook is not None and getattr(connection, "_sayso_wake_audio", False)
                 else None
             )
             _start_capture(
@@ -312,7 +297,7 @@ def install_voice_handlers(
                 wake_audio_ms=wake_audio.span_ms if wake_audio is not None else 0,
             )
             if wake_audio is not None:
-                self._sayso_wake_audio_bytes = len(wake_audio.span)
+                connection._sayso_wake_audio_bytes = len(wake_audio.span)
                 self._start_audio_streaming(wake_word_phrase)
                 self._sayso_run_requested = True
                 if not self._pipeline_active:
@@ -393,54 +378,95 @@ def install_voice_handlers(
         if not getattr(self, "_sayso_failure_done", False):
             watchdog.start()
 
-    def handle_voice_event(
-        self,
-        event_type: VoiceAssistantEventType,
-        data: Dict[str, str],
-    ) -> None:
-        if getattr(self, "_sayso_vetoed", False):
-            _LOGGER.debug("Dropping %s from the run the Koda check aborted", event_type)
-            return
-        original_handle_voice_event(self, event_type, data)
+    def _pipeline_hooks(pipeline: type) -> tuple[Callable[..., Any], ...]:
+        original_handle_voice_event: Callable[..., None] = pipeline.handle_voice_event
+        original_tts_finished: Callable[..., None] = pipeline._tts_finished
+        original_stop_listening: Callable[..., None] = pipeline.stop_listening
+        original_handle_audio: Callable[..., None] = pipeline.handle_audio
 
-        if event_type in (event_stt_vad_end, event_stt_end):
-            trace.upload_completed()
-
-        if event_type == event_intent_end:
-            wake_led.stop_thinking()
-            trace.set_conversation_id(data.get("conversation_id"))
-        elif event_type in (event_tts_end, event_intent_progress):
-            if getattr(self, "_tts_played", False):
-                trace.playback_started()
-
-        if event_type == event_stt_end:
-            self._sayso_stt_done = True
-            transcript = data.get("text", "")
-            if transcript.strip():
-                _LOGGER.debug("Playing acknowledgement sound after successful STT")
-                _finish_capture(self, transcript=transcript)
-                wake_led.start_thinking()
-                _schedule_chime_play(self.state.tts_player, str(sounds.wake), None)
-            else:
-                _LOGGER.debug("Playing failure sound after empty STT transcript")
-                wake_led.stop_thinking()
-                _fail_turn(self, "stt", "stt_failed", "empty_transcript")
-        elif event_type == event_error:
-            if data.get("code") == _DUPLICATE_WAKE_UP_CODE:
-                wake_led.stop_thinking()
-                _LOGGER.debug("Wake race lost to another satellite; no failure sound")
+        def handle_voice_event(
+            self,
+            event_type: VoiceAssistantEventType,
+            data: Dict[str, str],
+        ) -> None:
+            if getattr(self, "_sayso_vetoed", False):
+                _LOGGER.debug("Dropping %s from the run the Koda check aborted", event_type)
                 return
+            original_handle_voice_event(self, event_type, data)
+
+            if event_type in (event_stt_vad_end, event_stt_end):
+                trace.upload_completed()
+
+            if event_type == event_intent_end:
+                wake_led.stop_thinking()
+                trace.set_conversation_id(data.get("conversation_id"))
+            elif event_type in (event_tts_end, event_intent_progress):
+                if getattr(self, "_tts_played", False):
+                    trace.playback_started()
+
+            if event_type == event_stt_end:
+                self._sayso_stt_done = True
+                transcript = data.get("text", "")
+                if transcript.strip():
+                    _LOGGER.debug("Playing acknowledgement sound after successful STT")
+                    _finish_capture(self, transcript=transcript)
+                    wake_led.start_thinking()
+                    _schedule_chime_play(self.state.tts_player, str(sounds.wake), None)
+                else:
+                    _LOGGER.debug("Playing failure sound after empty STT transcript")
+                    wake_led.stop_thinking()
+                    _fail_turn(self, "stt", "stt_failed", "empty_transcript")
+            elif event_type == event_error:
+                if data.get("code") == _DUPLICATE_WAKE_UP_CODE:
+                    wake_led.stop_thinking()
+                    _LOGGER.debug("Wake race lost to another satellite; no failure sound")
+                    return
+                wake_led.stop_thinking()
+                _LOGGER.debug("Playing failure sound after voice pipeline error")
+                _fail_turn(self, "pipeline", "pipeline_error", "pipeline_error")
+
+        def _tts_finished(self, *args: Any, **kwargs: Any) -> None:
+            player = getattr(self.state, "tts_player", None)
+            if player is not None:
+                player._sayso_last_playback_end = time.monotonic()
             wake_led.stop_thinking()
-            _LOGGER.debug("Playing failure sound after voice pipeline error")
-            _fail_turn(self, "pipeline", "pipeline_error", "pipeline_error")
+            _cancel_vad_warmup(self)
+            original_tts_finished(self, *args, **kwargs)
+            trace.playback_completed()
+            trace.finish()
+            _finish_capture(self, transcript="", failed_reason="no_stt_end")
+            if getattr(self, "_chime_rearm_pending", False):
+                return
+            if wake_hook is not None:
+                wake_hook.rearm()
+
+        def stop_listening(self) -> None:
+            self._sayso_failure_token = None
+            self._chime_rearm_pending = False
+            wake_led.stop_thinking()
+            _cancel_vad_warmup(self)
+            original_stop_listening(self)
+            trace.fail("playback", "playback_interrupted")
+            trace.finish()
+            _finish_capture(self, transcript="", failed_reason="interrupted")
+            if wake_hook is not None:
+                wake_hook.rearm()
+
+        def handle_audio(self, audio_chunk: bytes, audio_chunk_2: Any = None) -> None:
+            if stt_capture is not None and getattr(self, "_sayso_capture_id", None):
+                stt_capture.tap(audio_chunk)
+            original_handle_audio(self, audio_chunk, audio_chunk_2)
+
+        return handle_voice_event, _tts_finished, stop_listening, handle_audio
 
     def _sayso_reject_wake(self, token: object, score: float) -> None:
+        pipeline = self.pipeline
         if (
             token is not getattr(self, "_sayso_wake_token", None)
-            or not self._pipeline_active
+            or not pipeline._pipeline_active
         ):
             return
-        if getattr(self, "_sayso_stt_done", False):
+        if getattr(pipeline, "_sayso_stt_done", False):
             _LOGGER.warning(
                 "Koda check rejected the wake (score %.2f) after STT finished; too late to abort",
                 score,
@@ -451,55 +477,23 @@ def install_voice_handlers(
         )
         self._sayso_wake_token = None
         wake_led.stop_thinking()
-        _cancel_vad_warmup(self)
-        self._is_streaming_audio = False
-        self._pipeline_active = False
-        if getattr(self, "_sayso_run_requested", False):
+        _cancel_vad_warmup(pipeline)
+        pipeline._is_streaming_audio = False
+        pipeline._pipeline_active = False
+        if getattr(pipeline, "_sayso_run_requested", False):
             from aioesphomeapi.api_pb2 import VoiceAssistantRequest
 
-            self._sayso_vetoed = True
+            pipeline._sayso_vetoed = True
             self.send_messages([VoiceAssistantRequest(start=False)])
-        _finish_capture(self, transcript="", failed_reason="koda_check_reject")
-        unduck = getattr(self, "unduck", None)
+        _finish_capture(pipeline, transcript="", failed_reason="koda_check_reject")
+        unduck = getattr(pipeline, "unduck", None)
         if callable(unduck):
             unduck()
-        self._emit(LVAEvent.IDLE)
+        pipeline._emit(LVAEvent.IDLE)
         trace.fail("wake", "koda_check_reject")
         trace.finish()
         if wake_hook is not None:
             wake_hook.rearm()
-
-    def _tts_finished(self, *args: Any, **kwargs: Any) -> None:
-        player = getattr(self.state, "tts_player", None)
-        if player is not None:
-            player._sayso_last_playback_end = time.monotonic()
-        wake_led.stop_thinking()
-        _cancel_vad_warmup(self)
-        original_tts_finished(self, *args, **kwargs)
-        trace.playback_completed()
-        trace.finish()
-        _finish_capture(self, transcript="", failed_reason="no_stt_end")
-        if getattr(self, "_chime_rearm_pending", False):
-            return
-        if wake_hook is not None:
-            wake_hook.rearm()
-
-    def stop(self) -> None:
-        self._sayso_failure_token = None
-        self._chime_rearm_pending = False
-        wake_led.stop_thinking()
-        _cancel_vad_warmup(self)
-        original_stop(self)
-        trace.fail("playback", "playback_interrupted")
-        trace.finish()
-        _finish_capture(self, transcript="", failed_reason="interrupted")
-        if wake_hook is not None:
-            wake_hook.rearm()
-
-    def handle_audio(self, audio_chunk: bytes, audio_chunk_2: Any = None) -> None:
-        if stt_capture is not None and getattr(self, "_sayso_capture_id", None):
-            stt_capture.tap(audio_chunk)
-        original_handle_audio(self, audio_chunk, audio_chunk_2)
 
     original_init: Callable[..., None] = protocol.__init__
 
@@ -509,7 +503,7 @@ def install_voice_handlers(
             getattr(self, "supported_features", 0) | WAKE_WORD_AUDIO_FEATURE
         )
 
-    original_handle_message = getattr(protocol, "handle_message", None)
+    original_handle_message: Callable[..., Any] = protocol.handle_message
 
     def handle_message(self: Any, msg: Any) -> Any:
         from aioesphomeapi.api_pb2 import SubscribeVoiceAssistantRequest
@@ -521,20 +515,23 @@ def install_voice_handlers(
         return original_handle_message(self, msg)
 
     protocol.__init__ = __init__
-    if original_handle_message is not None:
-        protocol.handle_message = handle_message
-    protocol.wakeup = wakeup
-    protocol.handle_voice_event = handle_voice_event
-    protocol._tts_finished = _tts_finished
-    protocol.stop = stop
-    protocol.handle_audio = handle_audio
+    protocol.handle_message = handle_message
     protocol._sayso_reject_wake = _sayso_reject_wake
 
-    original_send_messages = getattr(protocol, "send_messages", None)
-    if original_send_messages is not None:
+    original_send_messages: Callable[..., Any] = protocol.send_messages
 
-        def send_messages(self: Any, msgs: Any) -> Any:
-            msgs = _with_wake_word_audio_bytes(self, _with_unity_audio_settings(msgs))
-            return original_send_messages(self, msgs)
+    def send_messages(self: Any, msgs: Any) -> Any:
+        msgs = _with_wake_word_audio_bytes(self, list(msgs))
+        return original_send_messages(self, msgs)
 
-        protocol.send_messages = send_messages
+    protocol.send_messages = send_messages
+
+    for pipeline in (StandardPipeline, WakeWordVerificationPipeline):
+        handle_voice_event, tts_finished, stop_listening, handle_audio = _pipeline_hooks(
+            pipeline
+        )
+        pipeline.wakeup = wakeup
+        pipeline.handle_voice_event = handle_voice_event
+        pipeline._tts_finished = tts_finished
+        pipeline.stop_listening = stop_listening
+        pipeline.handle_audio = handle_audio

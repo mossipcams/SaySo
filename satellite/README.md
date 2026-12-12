@@ -60,9 +60,9 @@ Upstream LVA lives in `linux-voice-assistant/` and must stay mergeable. Custom
 code is only under `sayso/` plus patches:
 
 - `patches/0001-sayso-stable-device-name.patch` (`--device-name` for stable HA device id)
-- `patches/0002-lva-external-wake-provider.patch` (processed PCM external wake hook, `--disable-built-in-wake-word`, and `linux_voice_assistant/events.py` re-exporting `LVAEvent`)
+- `patches/0002-lva-external-wake-provider.patch` (processed PCM external wake hook, `--disable-built-in-wake-word`, and `linux_voice_assistant/events.py` re-exporting `LVAEvent`). With `--disable-built-in-wake-word` it also skips `satellite.pipeline.handle_audio` and the built-in wake-word detection block; the stop word stays live. The launcher passes `--enable-sendspin-bridge 0`.
 
-CI on this repo applies the patches to the pinned LVA tree; a running satellite still needs its `/opt/sayso-satellite` venv rebuilt from that patched tree.
+LVA is pinned to v2.2.1 in `pyproject.toml`. CI applies the patches to that tree, installs it, and runs the real-import tests in `satellite/sayso/test_lva_compat.py`. Locally those tests skip unless LVA is installed. A running satellite still needs its `/opt/sayso-satellite` venv rebuilt from the patched tree.
 
 `satellite.name` in `config.yaml` is the friendly display name passed to LVA `--name`.
 `satellite.device_name` is the stable Home Assistant device id passed to LVA `--device-name`
@@ -199,7 +199,7 @@ satellite, such as `~/SaySo`:
 1. Run `git pull --ff-only origin main` in the clone.
 2. Copy `satellite/sayso/`, `satellite/patches/`, `pyproject.toml` and `uv.lock`
    into `/opt/sayso-satellite/`. Leave `models/` alone.
-3. Rebuild `/opt/sayso-satellite/linux-voice-assistant` at the tag in
+3. Rebuild `/opt/sayso-satellite/linux-voice-assistant` at the v2.2.1 tag in
    `pyproject.toml`, then apply `patches/0001-*` and `patches/0002-*` in order with
    `git apply`. Build it beside the live tree and swap it in, so a failed build
    leaves the running code untouched.

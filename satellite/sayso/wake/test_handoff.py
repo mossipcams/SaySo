@@ -25,9 +25,10 @@ class _RecordingSatellite:
 
     def __init__(self) -> None:
         self._is_streaming_audio = True
-        self._pipeline_active = False
+        self.active = False
         self.chunks: list[bytes] = []
         self.wakeups: list[object] = []
+        self.pipeline = self
 
     def handle_audio(self, pcm: bytes, ref: bytes | None = None) -> None:
         self.chunks.append(pcm)

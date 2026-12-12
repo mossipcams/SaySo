@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from satellite.sayso.config import SoundsCfg
+from satellite.sayso.test_events import _PipelineShape
 
 
 class _EventType:
@@ -48,6 +49,16 @@ def _install(monkeypatch: pytest.MonkeyPatch, tmp_path, api_pb2: ModuleType) -> 
     monkeypatch.setitem(sys.modules, "linux_voice_assistant.events", events)
     monkeypatch.setitem(sys.modules, "aioesphomeapi.model", model)
     monkeypatch.setitem(sys.modules, "aioesphomeapi.api_pb2", api_pb2)
+    standard = ModuleType("linux_voice_assistant.pipeline.standard")
+    standard.StandardPipeline = type("StandardPipeline", (_PipelineShape,), {})
+    verification = ModuleType("linux_voice_assistant.pipeline.wake_word_verification")
+    verification.WakeWordVerificationPipeline = type(
+        "WakeWordVerificationPipeline", (_PipelineShape,), {}
+    )
+    monkeypatch.setitem(sys.modules, "linux_voice_assistant.pipeline.standard", standard)
+    monkeypatch.setitem(
+        sys.modules, "linux_voice_assistant.pipeline.wake_word_verification", verification
+    )
 
     from satellite.sayso.events import install_voice_handlers
 
@@ -56,28 +67,12 @@ def _install(monkeypatch: pytest.MonkeyPatch, tmp_path, api_pb2: ModuleType) -> 
         "VoiceSatelliteProtocol",
         (),
         {
-            "wakeup": Mock(),
-            "handle_voice_event": Mock(),
-            "_tts_finished": Mock(),
-            "stop": Mock(),
+            "handle_message": Mock(),
             "send_messages": lambda self, msgs: sent.extend(msgs),
         },
     )
     install_voice_handlers(protocol, _sounds(tmp_path))
     return protocol, sent
-
-
-def test_start_request_gets_unity_volume(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    api_pb2 = ModuleType("aioesphomeapi.api_pb2")
-    api_pb2.VoiceAssistantRequest = _FakeRequest
-    protocol, sent = _install(monkeypatch, tmp_path, api_pb2)
-
-    protocol().send_messages([_FakeRequest(start=True, wake_word_phrase="Koda")])
-
-    assert len(sent) == 1
-    assert sent[0].audio_settings.volume_multiplier == 1.0
-    assert sent[0].audio_settings.auto_gain == 0
-    assert sent[0].audio_settings.noise_suppression_level == 0
 
 
 def test_other_messages_pass_through(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
@@ -95,17 +90,3 @@ def test_other_messages_pass_through(monkeypatch: pytest.MonkeyPatch, tmp_path) 
     assert sent == [stop, preset, other]
     assert stop.audio_settings.volume_multiplier == 0.0
     assert preset.audio_settings.volume_multiplier == 2.0
-
-
-def test_home_assistant_decodes_unity_volume(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    api_pb2 = pytest.importorskip("aioesphomeapi.api_pb2")
-    real_model = pytest.importorskip("aioesphomeapi.model")
-    protocol, sent = _install(monkeypatch, tmp_path, api_pb2)
-
-    protocol().send_messages([api_pb2.VoiceAssistantRequest(start=True, wake_word_phrase="Koda")])
-
-    wire = api_pb2.VoiceAssistantRequest.FromString(sent[0].SerializeToString())
-    settings = real_model.VoiceAssistantCommand.from_pb(wire).audio_settings
-    assert settings.volume_multiplier == 1.0
-    assert settings.auto_gain == 0
-    assert settings.noise_suppression_level == 0

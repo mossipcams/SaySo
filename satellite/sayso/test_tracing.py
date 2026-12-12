@@ -235,8 +235,18 @@ class _State:
 
 class _Protocol:
 
+    def handle_message(self, msg: Any) -> list:
+        return []
+
+    def send_messages(self, msgs: Any) -> None:
+        return None
+
+
+class _Pipeline:
+
     def __init__(self) -> None:
         self.state = _State()
+        self._connection = _Protocol()
         self._pipeline_active = False
         self._timer_finished = False
         self._timer_ring_start = None
@@ -246,16 +256,19 @@ class _Protocol:
     def handle_voice_event(self, event_type: Any, data: dict) -> None:
         pass
 
-    def _tts_finished(self) -> None:
+    def handle_audio(self, audio_chunk: bytes, audio_chunk_2: Any = None) -> None:
         pass
 
-    def stop(self) -> None:
+    def _tts_finished(self, pipeline_ended: bool = False) -> None:
+        pass
+
+    def stop_listening(self) -> None:
         pass
 
     def _emit(self, event: Any, data: Any = None) -> None:
         pass
 
-    def duck(self) -> None:
+    def duck(self, owner: str = "conversation") -> None:
         pass
 
     def _start_audio_streaming(self, phrase: str) -> None:
@@ -284,7 +297,20 @@ def patched_protocol(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setitem(sys.modules, "aioesphomeapi.model", model)
     monkeypatch.setitem(sys.modules, "linux_voice_assistant", lva)
     monkeypatch.setitem(sys.modules, "linux_voice_assistant.events", events_module)
-    return _Protocol
+    standard = types.ModuleType("linux_voice_assistant.pipeline.standard")
+    standard.StandardPipeline = type("StandardPipeline", (_Pipeline,), {})
+    verification = types.ModuleType("linux_voice_assistant.pipeline.wake_word_verification")
+    verification.WakeWordVerificationPipeline = type(
+        "WakeWordVerificationPipeline", (_Pipeline,), {}
+    )
+    monkeypatch.setitem(sys.modules, "linux_voice_assistant.pipeline.standard", standard)
+    monkeypatch.setitem(
+        sys.modules, "linux_voice_assistant.pipeline.wake_word_verification", verification
+    )
+    return types.SimpleNamespace(
+        protocol=type("VoiceSatelliteProtocol", (_Protocol,), {}),
+        pipeline=standard.StandardPipeline,
+    )
 
 
 def _sounds(tmp_path: Any) -> Any:
@@ -304,23 +330,24 @@ def test_voice_handlers_trace_a_full_satellite_cycle(
 
     recorder = _Recorder()
     tracer = SatelliteTracer(emit=recorder)
-    install_voice_handlers(patched_protocol, _sounds(tmp_path), None, tracer)
-    satellite = patched_protocol()
+    install_voice_handlers(patched_protocol.protocol, _sounds(tmp_path), None, tracer)
+    pipeline = patched_protocol.pipeline
+    satellite = pipeline()
 
     satellite.wakeup(_Wake())
-    patched_protocol.handle_voice_event(
+    pipeline.handle_voice_event(
         satellite, _EventType.VOICE_ASSISTANT_STT_END, {"text": "turn on the light"}
     )
-    patched_protocol.handle_voice_event(
+    pipeline.handle_voice_event(
         satellite,
         _EventType.VOICE_ASSISTANT_INTENT_END,
         {"conversation_id": "01HACONVERSATION"},
     )
     satellite._tts_played = True
-    patched_protocol.handle_voice_event(
+    pipeline.handle_voice_event(
         satellite, _EventType.VOICE_ASSISTANT_TTS_END, {"url": "http://x/y.wav"}
     )
-    patched_protocol._tts_finished(satellite)
+    pipeline._tts_finished(satellite)
 
     assert recorder.stages == [
         WAKE_DETECTED,
@@ -341,15 +368,16 @@ def test_voice_handlers_trace_a_pipeline_error(
 
     recorder = _Recorder()
     install_voice_handlers(
-        patched_protocol, _sounds(tmp_path), None, SatelliteTracer(emit=recorder)
+        patched_protocol.protocol, _sounds(tmp_path), None, SatelliteTracer(emit=recorder)
     )
-    satellite = patched_protocol()
+    pipeline = patched_protocol.pipeline
+    satellite = pipeline()
 
     satellite.wakeup(_Wake())
-    patched_protocol.handle_voice_event(
+    pipeline.handle_voice_event(
         satellite, _EventType.VOICE_ASSISTANT_ERROR, {}
     )
-    patched_protocol._tts_finished(satellite)
+    pipeline._tts_finished(satellite)
 
     assert recorder.stages[-1] == INTERACTION_FAILED
     assert recorder.events[-1]["metadata"]["error_type"] == "pipeline_error"
@@ -362,15 +390,16 @@ def test_voice_handlers_trace_an_empty_transcript(
 
     recorder = _Recorder()
     install_voice_handlers(
-        patched_protocol, _sounds(tmp_path), None, SatelliteTracer(emit=recorder)
+        patched_protocol.protocol, _sounds(tmp_path), None, SatelliteTracer(emit=recorder)
     )
-    satellite = patched_protocol()
+    pipeline = patched_protocol.pipeline
+    satellite = pipeline()
 
     satellite.wakeup(_Wake())
-    patched_protocol.handle_voice_event(
+    pipeline.handle_voice_event(
         satellite, _EventType.VOICE_ASSISTANT_STT_END, {"text": "   "}
     )
-    patched_protocol._tts_finished(satellite)
+    pipeline._tts_finished(satellite)
 
     assert recorder.stages[-1] == INTERACTION_FAILED
     assert recorder.events[-1]["metadata"] == {

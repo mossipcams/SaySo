@@ -186,30 +186,30 @@ def install_native_rate_capture(
 
         return recorder
 
-    def process_audio(state: Any, mic: Any, blocksize: int) -> None:
+    def process_audio(state: Any, mic: Any, blocksize: int, microphone_activity: Any) -> None:
         _pin_audio_settings(
             state, auto_gain=auto_gain, noise_suppression=noise_suppression
         )
         original_recorder = mic.recorder
         mic.recorder = wrap_recorder(original_recorder, blocksize)
         try:
-            original_process_audio(state, mic, blocksize)
+            original_process_audio(state, mic, blocksize, microphone_activity)
         finally:
             mic.recorder = original_recorder
 
     lva_main.process_audio = process_audio
 
-    reconnecting = getattr(lva_main, "_ReconnectingRecorder", None)
-    if reconnecting is not None:
-        original_refresh_mic = reconnecting._refresh_mic
+    from linux_voice_assistant.microphone import ReconnectingRecorder
 
-        def refresh_mic(self: Any) -> None:
-            previous_mic = self._mic
-            original_refresh_mic(self)
-            if self._mic is not previous_mic:
-                self._mic.recorder = wrap_recorder(self._mic.recorder, self._block_size)
+    original_refresh_mic = ReconnectingRecorder._refresh_mic
 
-        reconnecting._refresh_mic = refresh_mic
+    def refresh_mic(self: Any) -> None:
+        previous_mic = self._mic
+        original_refresh_mic(self)
+        if self._mic is not previous_mic:
+            self._mic.recorder = wrap_recorder(self._mic.recorder, self._block_size)
+
+    ReconnectingRecorder._refresh_mic = refresh_mic
     _LOGGER.info(
         "Native-rate capture installed: device=%s Hz, transport=%s Hz, gain=%.2f dB, "
         "agc=%s, ns=%s (pinned from config; HA mic entities cannot override)",

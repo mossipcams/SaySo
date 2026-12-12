@@ -22,37 +22,74 @@ class _LVAEvent:
     LISTENING = "listening"
 
 
+class _ProtocolShape:
+    def __init__(self, *args, **kwargs) -> None:
+        return None
+
+    def handle_message(self, msg):
+        return iter(())
+
+    def send_messages(self, msgs):
+        return None
+
+
+class _PipelineShape:
+    def handle_voice_event(self, event_type, data) -> None:
+        return None
+
+    def handle_audio(self, audio_chunk, audio_chunk_2=None) -> None:
+        return None
+
+    def wakeup(self, wake_word, detection=None) -> None:
+        return None
+
+    def mute(self) -> None:
+        return None
+
+    def stop_listening(self) -> None:
+        return None
+
+    def duck(self, owner="conversation") -> None:
+        return None
+
+    def _tts_finished(self, pipeline_ended=False) -> None:
+        return None
+
+
 def _install(monkeypatch: pytest.MonkeyPatch, wake_hook, *, gate_ms: float = 0.0):
     model = ModuleType("aioesphomeapi.model")
     model.VoiceAssistantEventType = _EventType
     events = ModuleType("linux_voice_assistant.events")
     events.LVAEvent = _LVAEvent
+    standard = ModuleType("linux_voice_assistant.pipeline.standard")
+    standard.StandardPipeline = type("StandardPipeline", (_PipelineShape,), {})
+    verification = ModuleType("linux_voice_assistant.pipeline.wake_word_verification")
+    verification.WakeWordVerificationPipeline = type(
+        "WakeWordVerificationPipeline", (_PipelineShape,), {}
+    )
     monkeypatch.setitem(sys.modules, "aioesphomeapi.model", model)
     monkeypatch.setitem(sys.modules, "linux_voice_assistant.events", events)
+    monkeypatch.setitem(sys.modules, "linux_voice_assistant.pipeline.standard", standard)
+    monkeypatch.setitem(
+        sys.modules, "linux_voice_assistant.pipeline.wake_word_verification", verification
+    )
     monkeypatch.setattr("satellite.sayso.events.threading.Timer", Mock())
 
-    protocol = type(
-        "VoiceSatelliteProtocol",
-        (),
-        {
-            "handle_voice_event": Mock(),
-            "_tts_finished": Mock(),
-            "stop": Mock(),
-        },
-    )
+    protocol = type("VoiceSatelliteProtocol", (_ProtocolShape,), {})
     install_voice_handlers(
         protocol,
         SimpleNamespace(wake="a", failure="b", unavailable="c"),
         wake_hook,
         aec_gate_ms=gate_ms,
     )
-    return protocol
+    return standard.StandardPipeline
 
 
 def _satellite(**overrides):
     base = dict(
         _pipeline_active=False,
         _tts_played=False,
+        _connection=SimpleNamespace(send_messages=Mock()),
         state=SimpleNamespace(
             muted=False,
             tts_player=SimpleNamespace(play=Mock(), stop=Mock()),
