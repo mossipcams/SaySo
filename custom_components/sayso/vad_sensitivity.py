@@ -128,9 +128,6 @@ async def async_setup_vad_sensitivity(hass: HomeAssistant) -> VadSensitivitySetu
 
 async def async_teardown_vad_sensitivity(hass: HomeAssistant, setup: VadSensitivitySetup) -> None:
     setup.unsub()
-    registry = er.async_get(hass)
-    if registry.async_get(setup.entity_id) is not None:
-        registry.async_remove(setup.entity_id)
-        await hass.async_block_till_done()
-    else:
+    if setup.entity_id in setup.platform.entities:
         await setup.platform.async_remove_entity(setup.entity_id)
+    er.async_get(hass).async_remove(setup.entity_id)
