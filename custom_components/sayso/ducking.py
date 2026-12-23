@@ -26,6 +26,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import (
     CALLBACK_TYPE,
+    Context,
     Event,
     EventStateChangedData,
     HomeAssistant,
@@ -39,6 +40,7 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
 )
 from homeassistant.util import dt as dt_util
+from homeassistant.util.ulid import ulid_now
 
 from .const import DOMAIN, DUCK_TIMEOUT
 from .conversation import area_id_for
@@ -52,6 +54,8 @@ SATELLITE_LISTENING = "listening"
 RESTORE_WAIT_TIMEOUT = 2.0
 RESTORE_CALL_TIMEOUT = 10.0
 DUCK_LEVEL_TOLERANCE = 0.005
+DUCK_TAG = ":sayso:duck:"
+RESTORE_TAG = ":sayso:rest:"
 INACTIVE_STATES = (
     MediaPlayerState.OFF,
     STATE_UNAVAILABLE,
@@ -74,6 +78,7 @@ class MediaDucker:
         self._stop_unsub: CALLBACK_TYPE | None = None
         self._restore_tasks: dict[str, asyncio.Task[None]] = {}
         self._satellite_unsubs: dict[str, CALLBACK_TYPE] = {}
+        self._context_count = 0
 
     def set_duck_volume(self, duck_volume: float) -> None:
         self._duck_volume = duck_volume
@@ -101,9 +106,15 @@ class MediaDucker:
             restores.extend(self._release(satellite_id))
         return restores
 
-    def _schedule_restores(self, restores: list[Call]) -> None:
+    def _schedule_restores(
+        self, restores: list[Call], parent_id: str | None = None
+    ) -> None:
         for call in restores:
-            task = self._hass.async_create_task(self._async_send([call], blocking=True))
+            task = self._hass.async_create_task(
+                self._async_send(
+                    [call], blocking=True, tag=RESTORE_TAG, parent_id=parent_id
+                )
+            )
             self._restore_tasks[call[0]] = task
             task.add_done_callback(
                 lambda finished, entity_id=call[0]: self._forget_restore(entity_id, finished)
@@ -114,12 +125,12 @@ class MediaDucker:
             del self._restore_tasks[entity_id]
 
     async def _async_duck_after_restore(
-        self, restore: asyncio.Task[None], call: Call
+        self, restore: asyncio.Task[None], call: Call, parent_id: str
     ) -> None:
         await asyncio.wait([restore], timeout=RESTORE_WAIT_TIMEOUT)
         if call[0] not in self._originals:
             return
-        await self._async_send([call])
+        await self._async_send([call], tag=DUCK_TAG, parent_id=parent_id)
 
     async def async_wait_restores(self, timeout: float = RESTORE_WAIT_TIMEOUT) -> None:
         if not self._restore_tasks:
@@ -156,22 +167,24 @@ class MediaDucker:
         satellite_id = event.data["entity_id"]
         new_state = event.data["new_state"]
         if new_state is not None and new_state.state == SATELLITE_LISTENING:
-            await self._async_duck(satellite_id)
+            await self._async_duck(satellite_id, event.context.id)
         else:
-            self._schedule_restores(self._release(satellite_id))
+            self._schedule_restores(
+                self._release(satellite_id), parent_id=event.context.id
+            )
 
-    async def _async_duck(self, satellite_id: str) -> None:
+    async def _async_duck(self, satellite_id: str, parent_id: str) -> None:
         if satellite_id in self._holds:
             return
         area_id = area_id_for(self._hass, satellite_id)
         if area_id is None:
             return
-        calls = self._claim(satellite_id, area_id)
+        calls = self._claim(satellite_id, area_id, parent_id)
         if self._holds[satellite_id]:
             self._timers[satellite_id] = async_call_later(
                 self._hass, DUCK_TIMEOUT, self._make_timeout(satellite_id)
             )
-        await self._async_send(calls)
+        await self._async_send(calls, tag=DUCK_TAG, parent_id=parent_id)
 
     def _make_timeout(self, satellite_id: str) -> Callable[[datetime], Awaitable[None]]:
         async def _async_timed_out(_now: datetime) -> None:
@@ -181,7 +194,7 @@ class MediaDucker:
 
         return _async_timed_out
 
-    def _claim(self, satellite_id: str, area_id: str) -> list[Call]:
+    def _claim(self, satellite_id: str, area_id: str, parent_id: str) -> list[Call]:
         holds = self._holds[satellite_id] = set()
         satellite_device_id = self._device_id(satellite_id)
         calls: list[Call] = []
@@ -201,7 +214,9 @@ class MediaDucker:
                 pending = self._restore_tasks.get(entity_id)
                 if pending is not None:
                     self._hass.async_create_task(
-                        self._async_duck_after_restore(pending, (entity_id, *duck))
+                        self._async_duck_after_restore(
+                            pending, (entity_id, *duck), parent_id
+                        )
                     )
                 else:
                     calls.append((entity_id, *duck))
@@ -280,8 +295,21 @@ class MediaDucker:
             )
         return None
 
-    async def _async_send(self, calls: list[Call], blocking: bool = False) -> None:
+    async def _async_send(
+        self,
+        calls: list[Call],
+        blocking: bool = False,
+        *,
+        tag: str,
+        parent_id: str | None,
+    ) -> None:
         for entity_id, service, data in calls:
+            count = self._context_count
+            self._context_count += 1
+            context = Context(
+                id=f"{ulid_now()[:10]}{tag}{count % 10000:04d}",
+                parent_id=parent_id,
+            )
             try:
                 async with asyncio.timeout(RESTORE_CALL_TIMEOUT):
                     await self._hass.services.async_call(
@@ -289,6 +317,7 @@ class MediaDucker:
                         service,
                         {ATTR_ENTITY_ID: entity_id, **data},
                         blocking=blocking,
+                        context=context,
                     )
             except TimeoutError:
                 _LOGGER.warning("Ducking restore timed out %s %s", entity_id, service)
