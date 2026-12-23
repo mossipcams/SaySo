@@ -190,7 +190,7 @@ def async_preload_for_satellites(hass: HomeAssistant, entry: SaySoConfigEntry) -
         or prompt_format not in COMPACT_PROMPT_FORMATS
     ):
         return
-    preloaded: dict[str, tuple[str, Any]] = {}
+    in_flight: dict[str, tuple[str, Any]] = {}
 
     async def _async_preload(satellite_id: str) -> None:
         try:
@@ -214,17 +214,20 @@ def async_preload_for_satellites(hass: HomeAssistant, entry: SaySoConfigEntry) -
                 hass, user_input, llm_context.assistant, llm_api, prompt_format
             )
             tools = _offered_tools(prompt.schema, prompt_format)
-            if (prompt.compact_system, tools) in preloaded.values():
+            if (prompt.compact_system, tools) in in_flight.values():
                 return
-            preloaded[satellite_id] = (prompt.compact_system, tools)
-            await engine.async_preload(
-                [
-                    {"role": "system", "content": prompt.compact_system},
-                    {"role": "user", "content": PRELOAD_UTTERANCE},
-                ],
-                tools=tools,
-                prompt_format=prompt_format,
-            )
+            in_flight[satellite_id] = (prompt.compact_system, tools)
+            try:
+                await engine.async_preload(
+                    [
+                        {"role": "system", "content": prompt.compact_system},
+                        {"role": "user", "content": PRELOAD_UTTERANCE},
+                    ],
+                    tools=tools,
+                    prompt_format=prompt_format,
+                )
+            finally:
+                in_flight.pop(satellite_id, None)
         except Exception as err:
             _LOGGER.warning(
                 "SaySo could not preload the prompt for %s: %s", satellite_id, err

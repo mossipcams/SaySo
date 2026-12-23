@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -38,6 +39,7 @@ from tests.test_conversation import (
     assist_light,
     mock_llama_client,
 )
+from tests.test_prompt_preload_engine import _StubLlama, _stub_module
 
 WAIT_SECONDS = 5
 
@@ -231,20 +233,16 @@ async def test_other_state_changes_do_not_preload(
     assert llama.preloads == []
 
 
-@pytest.mark.parametrize("while_preloading", [True, False])
 async def test_reconnect_does_not_queue_a_duplicate(
     hass: HomeAssistant,
     llama: _FakeLlama,
     satellite: _Satellite,
     tmp_path: Path,
-    while_preloading: bool,
 ) -> None:
-    llama.hold = while_preloading
+    llama.hold = True
     await _load(hass, tmp_path)
     satellite.connect()
     assert await hass.async_add_executor_job(llama.preload_started.wait, WAIT_SECONDS)
-    if not while_preloading:
-        await _settle(hass)
 
     for _ in range(3):
         satellite.disconnect()
@@ -255,6 +253,64 @@ async def test_reconnect_does_not_queue_a_duplicate(
     llama.hold = False
     await _settle(hass)
     assert len(llama.preloads) == 1
+
+
+async def test_failed_preload_is_retried_on_reconnect(
+    hass: HomeAssistant, llama: _FakeLlama, satellite: _Satellite, tmp_path: Path
+) -> None:
+    await _load(hass, tmp_path)
+    llama.error = RuntimeError("transient")
+    satellite.connect()
+    await _settle(hass)
+    assert len(llama.preloads) == 1
+
+    llama.error = None
+    satellite.disconnect()
+    satellite.connect()
+    await _settle(hass)
+    assert len(llama.preloads) == 2
+
+
+async def test_reconnect_preloads_again_after_another_prompt_replaced_it(
+    hass: HomeAssistant, llama: _FakeLlama, satellite: _Satellite, tmp_path: Path
+) -> None:
+    await _load(hass, tmp_path, PROMPT_FORMAT_COMPACT_AREA)
+    satellite.connect()
+    await _settle(hass)
+    assert len(llama.preloads) == 1
+
+    other = _Satellite(hass, "bedroom_satellite", "Bedroom")
+    other.connect()
+    await _settle(hass)
+    assert len(llama.preloads) == 2
+
+    satellite.disconnect()
+    satellite.connect()
+    await _settle(hass)
+    assert len(llama.preloads) == 3
+
+
+async def test_reconnect_with_live_prefix_evaluates_zero_tokens(
+    hass: HomeAssistant,
+    satellite: _Satellite,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "llama_cpp", _stub_module(_StubLlama))
+    with patch("custom_components.sayso.async_ensure_llama_cpp", new=AsyncMock()):
+        entry = await _load(hass, tmp_path)
+    satellite.connect()
+    await _settle(hass)
+    llm = entry.runtime_data.engine._llm
+    assert llm.evals != []
+    evals = list(llm.evals)
+    prompts = len(llm.prompts)
+    for _ in range(3):
+        satellite.disconnect()
+        satellite.connect()
+        await _settle(hass)
+    assert len(llm.prompts) == prompts + 3
+    assert llm.evals == evals
 
 
 async def test_reconnect_preloads_again_when_the_home_changed(
