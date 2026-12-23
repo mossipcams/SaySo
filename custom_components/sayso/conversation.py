@@ -13,7 +13,6 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers import intent, llm
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.util import dt as dt_util
 
 from . import SaySoConfigEntry, SaySoRuntimeData
 from .area_context import (
@@ -70,7 +69,7 @@ from .exceptions import (
 )
 from .history import model_history
 from .compact_prompt import (
-    current_date_line,
+    TRAINED_DATE_LINE,
     plain_name,
     plain_to_namespaced,
     plain_tool_specs,
@@ -980,10 +979,9 @@ def _compact_system_prompt(
         }
         for entity in _grounding_home(hass, user_input, assistant).entities
     ]
-    date_line = current_date_line(dt_util.now())
     if area is None:
-        return render_system_prompt({"entities": entities}, date_line)
-    return render_area_system_prompt({"entities": entities}, date_line, area)
+        return render_system_prompt({"entities": entities}, TRAINED_DATE_LINE)
+    return render_area_system_prompt({"entities": entities}, TRAINED_DATE_LINE, area)
 
 
 def area_id_for(

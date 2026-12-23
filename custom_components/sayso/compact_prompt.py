@@ -14,6 +14,7 @@ _PERSONA = (
 _DEVICES_HEADER = "Devices:"
 _AREA_HEADER = "Area"
 _USER_INSTRUCTION = "User instruction:"
+TRAINED_DATE_LINE = "The current time and date is 12:00 PM on Thursday January 01, 2026"
 _EXTRA_ATTRIBUTES = (
     "rgb_color",
     "brightness",
