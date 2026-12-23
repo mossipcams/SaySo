@@ -8,11 +8,25 @@ from typing import Any, override
 import voluptuous as vol
 from homeassistant.components import conversation
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    EVENT_STATE_CHANGED,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
+from homeassistant.core import (
+    Context,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+)
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers import intent, llm
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.start import async_at_started
 
 from . import SaySoConfigEntry, SaySoRuntimeData
 from .area_context import (
@@ -68,6 +82,7 @@ from .exceptions import (
     SaySoTimeoutError,
 )
 from .history import model_history
+from .inference import EmbeddedEngine
 from .compact_prompt import (
     TRAINED_DATE_LINE,
     plain_name,
@@ -158,6 +173,93 @@ async def async_setup_entry(
 
 
 NO_VALID_TARGETS_ERROR_TYPE = "no_valid_targets"
+PRELOAD_UTTERANCE = "-"
+
+
+def _satellite_ready(state: State | None) -> bool:
+    return state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+
+
+@callback
+def async_preload_for_satellites(hass: HomeAssistant, entry: SaySoConfigEntry) -> None:
+    engine = entry.runtime_data.engine
+    llm_api_id = entry.runtime_data.llm_api
+    prompt_format = effective_prompt_format(entry.options)
+    if (
+        not isinstance(engine, EmbeddedEngine)
+        or prompt_format not in COMPACT_PROMPT_FORMATS
+    ):
+        return
+    preloaded: dict[str, tuple[str, Any]] = {}
+
+    async def _async_preload(satellite_id: str) -> None:
+        try:
+            registry_entry = er.async_get(hass).async_get(satellite_id)
+            user_input = conversation.ConversationInput(
+                text=PRELOAD_UTTERANCE,
+                context=Context(),
+                conversation_id=None,
+                device_id=registry_entry.device_id if registry_entry else None,
+                satellite_id=satellite_id,
+                language=hass.config.language,
+                agent_id=entry.entry_id,
+            )
+            llm_context = user_input.as_llm_context(DOMAIN)
+            llm_api = (
+                await llm.async_get_api(hass, llm_api_id, llm_context)
+                if llm_api_id
+                else None
+            )
+            prompt = _build_prompt(
+                hass, user_input, llm_context.assistant, llm_api, prompt_format
+            )
+            tools = _offered_tools(prompt.schema, prompt_format)
+            if (prompt.compact_system, tools) in preloaded.values():
+                return
+            preloaded[satellite_id] = (prompt.compact_system, tools)
+            await engine.async_preload(
+                [
+                    {"role": "system", "content": prompt.compact_system},
+                    {"role": "user", "content": PRELOAD_UTTERANCE},
+                ],
+                tools=tools,
+                prompt_format=prompt_format,
+            )
+        except Exception as err:
+            _LOGGER.warning(
+                "SaySo could not preload the prompt for %s: %s", satellite_id, err
+            )
+
+    @callback
+    def _async_start_preload(satellite_id: str) -> None:
+        entry.async_create_background_task(
+            hass, _async_preload(satellite_id), f"sayso preload {satellite_id}"
+        )
+
+    @callback
+    def _async_became_ready(data: EventStateChangedData) -> bool:
+        return (
+            data["entity_id"].startswith(f"{Platform.ASSIST_SATELLITE}.")
+            and _satellite_ready(data["new_state"])
+            and not _satellite_ready(data["old_state"])
+        )
+
+    @callback
+    def _async_on_ready(event: Event[EventStateChangedData]) -> None:
+        _async_start_preload(event.data["entity_id"])
+
+    @callback
+    def _async_on_started(_hass: HomeAssistant) -> None:
+        entry.async_on_unload(
+            hass.bus.async_listen(
+                EVENT_STATE_CHANGED, _async_on_ready, event_filter=_async_became_ready
+            )
+        )
+        for state in hass.states.async_all(Platform.ASSIST_SATELLITE):
+            if _satellite_ready(state):
+                _async_start_preload(state.entity_id)
+
+    entry.async_on_unload(async_at_started(hass, _async_on_started))
 
 
 @dataclass(slots=True)
@@ -214,11 +316,7 @@ class _Turn:
         return [{"role": "system", "content": self.compact_system}, *history]
 
     def offered_tools(self, schema: CompiledToolSchema | None) -> Any:
-        if schema is None:
-            return None
-        if self.prompt_format in COMPACT_PROMPT_FORMATS:
-            return plain_tool_specs(schema.tools)
-        return schema.tools
+        return _offered_tools(schema, self.prompt_format)
 
     def offered_calls(self, tool_calls: list[ToolCall]) -> list[ToolCall]:
         if (
@@ -638,7 +736,13 @@ class SaySoConversationEntity(
                 return err.as_conversation_result()
 
             try:
-                turn.complete_schema = compile_llm_tools(chat_log.llm_api)
+                prompt = _build_prompt(
+                    self.hass,
+                    turn.user_input,
+                    llm_context.assistant,
+                    chat_log.llm_api,
+                    turn.prompt_format,
+                )
             except SaySoInvalidToolEnvelopeError:
                 return turn.error(
                     ERROR_NOT_UNDERSTOOD,
@@ -656,15 +760,10 @@ class SaySoConversationEntity(
                     satellite_id=getattr(turn.user_input, "satellite_id", None),
                 ),
             )
-            turn.active_schema = turn.complete_schema
-            turn.area_context = build_area_context(
-                turn.user_input.text,
-                {
-                    area.name: area.aliases
-                    for area in ar.async_get(self.hass).async_list_areas()
-                },
-                _satellite_area_name(self.hass, turn.user_input),
-            )
+            turn.complete_schema = prompt.schema
+            turn.active_schema = prompt.schema
+            turn.area_context = prompt.area_context
+            turn.compact_system = prompt.compact_system
             turn.exposed_domains = frozenset(
                 state.domain
                 for state in self.hass.states.async_all()
@@ -672,15 +771,6 @@ class SaySoConversationEntity(
                     self.hass, llm_context.assistant, state.entity_id
                 )
             )
-            if turn.prompt_format in COMPACT_PROMPT_FORMATS:
-                turn.compact_system = _compact_system_prompt(
-                    self.hass,
-                    turn.user_input,
-                    llm_context.assistant,
-                    turn.area_context
-                    if turn.prompt_format == PROMPT_FORMAT_COMPACT_AREA
-                    else None,
-                )
             messages = turn.messages
             span.metadata["domain_hint"] = domain_hint
             span.metadata["tools"] = (
@@ -962,6 +1052,45 @@ class SaySoConversationEntity(
                     error_type=ErrorType.EMPTY_RESPONSE,
                 )
             return turn.text(follow_up.content)
+
+
+@dataclass(frozen=True, slots=True)
+class _Prompt:
+    schema: CompiledToolSchema | None
+    area_context: AreaContext
+    compact_system: str
+
+
+def _build_prompt(
+    hass: HomeAssistant,
+    user_input: conversation.ConversationInput,
+    assistant: str,
+    llm_api: llm.APIInstance | None,
+    prompt_format: str,
+) -> _Prompt:
+    schema = compile_llm_tools(llm_api)
+    area_context = build_area_context(
+        user_input.text,
+        {area.name: area.aliases for area in ar.async_get(hass).async_list_areas()},
+        _satellite_area_name(hass, user_input),
+    )
+    compact_system = ""
+    if prompt_format in COMPACT_PROMPT_FORMATS:
+        compact_system = _compact_system_prompt(
+            hass,
+            user_input,
+            assistant,
+            area_context if prompt_format == PROMPT_FORMAT_COMPACT_AREA else None,
+        )
+    return _Prompt(schema, area_context, compact_system)
+
+
+def _offered_tools(schema: CompiledToolSchema | None, prompt_format: str) -> Any:
+    if schema is None:
+        return None
+    if prompt_format in COMPACT_PROMPT_FORMATS:
+        return plain_tool_specs(schema.tools)
+    return schema.tools
 
 
 def _compact_system_prompt(

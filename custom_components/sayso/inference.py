@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Protocol
@@ -83,6 +84,7 @@ def default_thread_count() -> int:
 
 
 MAX_PREFIX_CHECKPOINTS = 4
+PRELOAD_BATCH_TOKENS = 512
 
 
 def _last_user_turn_start(tokens: list[int], marker: list[int]) -> int | None:
@@ -134,6 +136,9 @@ def _checkpointing_llama_class() -> type:
     flags = llama_cpp.LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY
 
     class CheckpointingLlama(Llama):
+        preload_stop: Callable[[], bool] | None = None
+        _live_from_preload = False
+
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             self._area_context_marker = self.tokenize(
@@ -178,6 +183,68 @@ def _checkpointing_llama_class() -> type:
             self._checkpoints.append(self._checkpoints.pop(index))
             return True
 
+        def _has_checkpoint(self, prefix: list[int]) -> bool:
+            return any(tokens == prefix for tokens, _ in self._checkpoints)
+
+        def _needs_checkpoints(self) -> bool:
+            return self._is_recurrent or self._is_hybrid
+
+        def _shared_with_live(self, prompt: list[int]) -> int:
+            return _shared_prefix_len(self.input_ids[: self.n_tokens].tolist(), prompt)
+
+        def _rewind(self, prompt: list[int], limit: int) -> None:
+            if self._needs_checkpoints():
+                index = _longest_checkpoint(
+                    [tokens for tokens, _ in self._checkpoints], prompt, limit
+                )
+                if index is not None and self._restore_checkpoint(index):
+                    return
+            elif limit > 0 and self._ctx.kv_cache_seq_rm(-1, limit, -1):
+                self.n_tokens = limit
+                self._requires_eval = True
+                return
+            self.reset()
+
+        def _eval_to_boundaries(
+            self,
+            prompt: list[int],
+            boundaries: list[int],
+            stop: Callable[[], bool] | None = None,
+        ) -> None:
+            for boundary in boundaries:
+                if boundary < self.n_tokens:
+                    continue
+                while self.n_tokens < boundary:
+                    end = boundary
+                    if stop is not None:
+                        if stop():
+                            return
+                        end = min(boundary, self.n_tokens + PRELOAD_BATCH_TOKENS)
+                    self.eval(prompt[self.n_tokens : end])
+                prefix = prompt[:boundary]
+                if self._needs_checkpoints() and not self._has_checkpoint(prefix):
+                    self._save_checkpoint(prefix)
+
+        def _preload(
+            self, prompt: list[int], boundaries: list[int], stop: Callable[[], bool]
+        ) -> None:
+            if not boundaries or stop():
+                return
+            target = boundaries[-1]
+            shared = self._shared_with_live(prompt)
+            if shared >= target and (
+                not self._needs_checkpoints() or self._has_checkpoint(prompt[:target])
+            ):
+                return
+            self._live_from_preload = True
+            try:
+                if self.n_tokens == 0 or shared < self.n_tokens:
+                    self._rewind(prompt, min(shared, target))
+                self._eval_to_boundaries(prompt, boundaries, stop)
+            except Exception:
+                self.reset()
+                raise
+
         def generate(self, tokens: Any, *args: Any, **kwargs: Any) -> Any:
             self.prefill_evaluated = 0
             self._prefilling = True
@@ -185,33 +252,26 @@ def _checkpointing_llama_class() -> type:
             boundaries = _checkpoint_boundaries(
                 prompt, self._area_context_marker, self._user_turn_marker
             )
+            if self.preload_stop is not None:
+                self._preload(prompt, boundaries, self.preload_stop)
+                return iter(())
+
+            live_from_preload = self._live_from_preload
+            self._live_from_preload = False
             if (
                 not boundaries
                 or not kwargs.get("reset", True)
-                or not (self._is_recurrent or self._is_hybrid)
+                or not self._needs_checkpoints()
             ):
                 return super().generate(prompt, *args, **kwargs)
 
-            live = self.input_ids[: self.n_tokens].tolist()
-            shared = _shared_prefix_len(live, prompt)
-            if self.n_tokens > 0 and shared == self.n_tokens:
+            shared = self._shared_with_live(prompt)
+            extends_live = self.n_tokens > 0 and shared == self.n_tokens
+            if extends_live and not live_from_preload:
                 return super().generate(prompt, *args, **kwargs)
-
-            index = _longest_checkpoint(
-                [tokens for tokens, _ in self._checkpoints],
-                prompt,
-                min(shared, boundaries[-1]),
-            )
-            if index is None or not self._restore_checkpoint(index):
-                self.reset()
-            for boundary in boundaries:
-                if boundary < self.n_tokens:
-                    continue
-                if self.n_tokens < boundary:
-                    self.eval(prompt[self.n_tokens : boundary])
-                prefix = prompt[:boundary]
-                if prefix not in [tokens for tokens, _ in self._checkpoints]:
-                    self._save_checkpoint(prefix)
+            if not extends_live:
+                self._rewind(prompt, min(shared, boundaries[-1]))
+            self._eval_to_boundaries(prompt, boundaries)
             return super().generate(prompt, *args, **kwargs)
 
     return CheckpointingLlama
@@ -245,6 +305,15 @@ class SaySoInferenceEngine(Protocol):
         max_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
         prompt_format: str = DEFAULT_PROMPT_FORMAT,
     ) -> ChatCompletionResult:
+        pass
+
+    async def async_preload(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        prompt_format: str = DEFAULT_PROMPT_FORMAT,
+    ) -> None:
         pass
 
 
@@ -281,6 +350,15 @@ class ExternalEngine:
             max_tokens=max_tokens,
         )
 
+    async def async_preload(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        prompt_format: str = DEFAULT_PROMPT_FORMAT,
+    ) -> None:
+        pass
+
 
 class EmbeddedEngine:
 
@@ -298,6 +376,7 @@ class EmbeddedEngine:
         self._timeout = timeout
         self._llm: Any | None = None
         self._executor: ThreadPoolExecutor | None = None
+        self._waiting_requests: set[object] = set()
 
     @property
     def model_path(self) -> Path:
@@ -344,25 +423,40 @@ class EmbeddedEngine:
             )
             self._executor = None
 
-    def _complete(
+    def _create_completion(
         self,
+        llm: Any,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None,
         temperature: float,
         max_tokens: int,
         prompt_format: str,
     ) -> dict[str, Any]:
-        assert self._llm is not None
         compact = prompt_format == PROMPT_FORMAT_COMPACT
         template_messages = _messages_for_embedded_template(
             messages if compact else tools_before_area_messages(messages, tools)
         )
         extra: dict[str, Any] = {"tools": tools} if compact else {}
-        raw = self._llm.create_chat_completion(
+        return llm.create_chat_completion(
             messages=template_messages,
             temperature=temperature,
             max_tokens=max_tokens,
             **extra,
+        )
+
+    def _complete(
+        self,
+        request: object,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        temperature: float,
+        max_tokens: int,
+        prompt_format: str,
+    ) -> dict[str, Any]:
+        self._waiting_requests.discard(request)
+        assert self._llm is not None
+        raw = self._create_completion(
+            self._llm, messages, tools, temperature, max_tokens, prompt_format
         )
         prompt_tokens = prompt_tokens_of(raw)
         reused = None
@@ -373,6 +467,42 @@ class EmbeddedEngine:
             "reused_tokens": reused,
         }
         return raw
+
+    def _preload(
+        self,
+        llm: Any,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        prompt_format: str,
+    ) -> None:
+        def stop() -> bool:
+            return self._llm is not llm or bool(self._waiting_requests)
+
+        if stop():
+            return
+        llm.preload_stop = stop
+        try:
+            self._create_completion(
+                llm, messages, tools, DEFAULT_TEMPERATURE, 1, prompt_format
+            )
+        finally:
+            llm.preload_stop = None
+
+    async def async_preload(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        prompt_format: str = DEFAULT_PROMPT_FORMAT,
+    ) -> None:
+        if self._llm is None or self._executor is None:
+            return
+        try:
+            await asyncio.get_running_loop().run_in_executor(
+                self._executor, self._preload, self._llm, messages, tools, prompt_format
+            )
+        except Exception as err:
+            _LOGGER.warning("SaySo could not preload the prompt: %s", err)
 
     async def async_chat_completion(
         self,
@@ -387,11 +517,14 @@ class EmbeddedEngine:
             raise SaySoModelLoadError("The embedded model is not loaded")
 
         loop = asyncio.get_running_loop()
+        request = object()
+        self._waiting_requests.add(request)
         try:
             raw = await asyncio.wait_for(
                 loop.run_in_executor(
                     self._executor,
                     self._complete,
+                    request,
                     messages,
                     tools,
                     temperature,
@@ -406,6 +539,8 @@ class EmbeddedEngine:
             raise
         except Exception as err:
             raise SaySoInvalidResponseError(f"Local inference failed: {err}") from err
+        finally:
+            self._waiting_requests.discard(request)
 
         return parse_completion_result(raw)
 

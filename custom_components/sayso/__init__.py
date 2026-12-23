@@ -348,6 +348,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SaySoConfigEntry) -> boo
         except Exception:
             await engine.async_shutdown()
             raise
+
+        from .conversation import async_preload_for_satellites
+
+        async_preload_for_satellites(hass, entry)
     return True
 
 
