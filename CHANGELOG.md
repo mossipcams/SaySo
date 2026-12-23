@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.26.0](https://github.com/mossipcams/SaySo/compare/1.25.0...1.26.0) (2026-12-23)
+
+
+### Features
+
+* **ducking:** mark duck and restore calls with a tagged context ([233ecf3](https://github.com/mossipcams/SaySo/commit/233ecf3d8ccad706478d48c9b35efc7a6f72962e))
+* **inference:** preload the prompt when a satellite connects ([b4569f6](https://github.com/mossipcams/SaySo/commit/b4569f6f740470639e91a38cfed9993631b655d2))
+* **satellite:** flash the thinking light blue instead of red ([6410015](https://github.com/mossipcams/SaySo/commit/64100159be40ef1674d9607c0651b1c3beeec1b0))
+
+
+### Bug Fixes
+
+* **inference:** let a reconnecting satellite preload again ([6393d68](https://github.com/mossipcams/SaySo/commit/6393d683bc91d7d4438261be1c1ea3a655e1bbe5))
+* **prompt:** stop the clock from forcing a full prompt re-read ([8d40c1f](https://github.com/mossipcams/SaySo/commit/8d40c1faab4ee6eca143cbe87b32f3a7ba91427a))
+
 ## [1.25.0](https://github.com/mossipcams/SaySo/compare/1.24.0...1.25.0) (2026-12-12)
 
 
