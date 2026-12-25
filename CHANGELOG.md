@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.26.1](https://github.com/mossipcams/SaySo/compare/1.26.0...1.26.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **conversation:** wait only for media actions and keep the retry limit ([85151dd](https://github.com/mossipcams/SaySo/commit/85151ddb8921d34a21fcee480fc69d398bfd3cb5))
+* **ducking:** leave idle media players alone ([19f3784](https://github.com/mossipcams/SaySo/commit/19f3784bff4f73ea68491ffcaab8ac30bbb2496f))
+
 ## [1.26.0](https://github.com/mossipcams/SaySo/compare/1.25.0...1.26.0) (2026-12-23)
 
 
