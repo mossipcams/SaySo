@@ -96,6 +96,7 @@ from .grounding import (
     Clarification,
     GroundingEntity,
     GroundingHome,
+    call_domain,
     clarify,
     is_grounded,
     drop_unspoken_area,
@@ -142,6 +143,9 @@ NO_ANSWER = {
     "stop",
 }
 FILLER = {"the", "it", "that", "one", "please", "do", "thanks", "thank", "you"}
+NON_MEDIA_DOMAINS = frozenset(
+    {"climate", "cover", "fan", "light", "lock", "switch", "todo", "vacuum"}
+)
 LOCATION_FILLER = {
     "in",
     "on",
@@ -469,9 +473,10 @@ class _Turn:
         tool_map: dict[str, llm.Tool],
         span: Any,
     ) -> tuple[bool, str | None, str | None, list[dict[str, Any]]]:
-        from .ducking import async_wait_for_restores
+        if _waits_for_media_restores(validated):
+            from .ducking import async_wait_for_restores
 
-        await async_wait_for_restores(self.chat_log.hass)
+            await async_wait_for_restores(self.chat_log.hass)
         content = conversation.AssistantContent(
             agent_id=self.agent_id,
             content=None,
@@ -659,8 +664,9 @@ class SaySoConversationEntity(
         )
         span = trace.open(Stage.SAYSO_REQUEST)
         try:
+            started = time.monotonic()
             result = await self._async_answer(turn)
-            return self._retry_window(chat_log, result)
+            return self._retry_window(chat_log, result, started)
         except Exception as err:
             trace.fail(Stage.SAYSO_REQUEST, ErrorType.UNKNOWN, type(err).__name__)
             raise
@@ -680,15 +686,16 @@ class SaySoConversationEntity(
         self,
         chat_log: conversation.ChatLog,
         result: conversation.ConversationResult,
+        started: float,
     ) -> conversation.ConversationResult:
         conversation_id = chat_log.conversation_id
         if not self._failed_turn(chat_log, result):
             self._retry_windows.pop(conversation_id, None)
             return result
         now = time.monotonic()
-        self._prune(self._retry_windows, now)
+        self._prune(self._retry_windows, started)
         expires = self._retry_windows.get(conversation_id)
-        if expires is not None and now < expires:
+        if expires is not None and started < expires:
             del self._retry_windows[conversation_id]
             return result
         self._retry_windows[conversation_id] = now + RETRY_WINDOW_TTL
@@ -1260,6 +1267,16 @@ def _is_code_spoken(name: str, tool: llm.Tool) -> bool:
 
 def _tool_suffix(name: str) -> str:
     return name.rsplit("__", 1)[-1]
+
+
+def _waits_for_media_restores(
+    validated: list[tuple[ToolCall, dict[str, Any]]],
+) -> bool:
+    return not all(
+        "Timer" in _tool_suffix(call.name)
+        or call_domain(call.name, args) in NON_MEDIA_DOMAINS
+        for call, args in validated
+    )
 
 
 def _carries_payload(data: dict[str, Any]) -> bool:
