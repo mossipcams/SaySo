@@ -58,6 +58,7 @@ DUCK_TAG = ":sayso:duck:"
 RESTORE_TAG = ":sayso:rest:"
 INACTIVE_STATES = (
     MediaPlayerState.OFF,
+    MediaPlayerState.IDLE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
