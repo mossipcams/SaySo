@@ -98,10 +98,9 @@ if the wake is rejected. Its keys are:
 
 With the Koda check off, `koda_stream` detections run without a veto.
 
-The wake LED (`wake_led.py`) flashes the eMeet mute LED twice on each wake. The
-thinking blink uses the eMeet ring signal via its hidraw node, falling back
-to the mute LED when no hidraw node exists. It is best effort: it logs at debug
-and does nothing when neither a hidraw node nor a `/sys/class/leds/input*::mute` device exists.
+The wake LED (`wake_led.py`) flashes the eMeet mute LED twice on each wake. It
+is best effort: it logs at debug and does nothing when no
+`/sys/class/leds/input*::mute` device exists.
 
 ### Wake mining (opt-in)
 
