@@ -9,6 +9,8 @@ from typing import Any, Callable
 
 import numpy as np
 
+from .koda_rescue_load import build_causal_clip, load_koda_rescue
+
 _LOGGER = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
@@ -170,6 +172,20 @@ def _pcm(pcm_s16le: bytes) -> np.ndarray:
     return np.frombuffer(pcm_s16le, dtype="<i2").astype(np.float32) / 32768.0
 
 
+class _ReadTrack:
+    def __init__(self, ring: Any, base: int) -> None:
+        self._ring = ring
+        self.read_hi = base
+        self.labial_veto_pass = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._ring, name)
+
+    def read(self, lo: int, hi: int) -> bytes:
+        self.read_hi = max(self.read_hi, hi)
+        return self._ring.read(lo, hi)
+
+
 class KodaCheck:
     def __init__(
         self,
@@ -188,8 +204,10 @@ class KodaCheck:
         quiet_db: float = -60.0,
         poll_s: float = 0.005,
         timeout_s: float = 3.0,
+        rescue: Any = None,
     ) -> None:
         self._scorer = scorer
+        self._rescue = rescue
         self._stop_at_drop = stop_at_drop
         self._early = tuple(
             (int(ms) * SAMPLE_RATE // 1000, float(th)) for ms, th in early
@@ -221,15 +239,43 @@ class KodaCheck:
         return t
 
     def _run(self, ring: Any, det: int, on_reject: Callable[[float], None]) -> None:
+        track = _ReadTrack(ring, int(det))
         try:
-            score = self._score_live(ring, det)
+            score = self._score_live(ring, int(det), track)
         except Exception:
             _LOGGER.exception("Koda check failed; keeping the wake")
             return
         if score is None:
             return
-        if score < self.threshold:
+        if score < self.threshold and not self._try_rescue(ring, int(det), track):
             on_reject(score)
+
+    def _try_rescue(self, ring: Any, det: int, track: Any = None) -> bool:
+        if self._rescue is None:
+            return False
+        read_hi = int(getattr(track, "read_hi", det))
+        labial_veto_pass = bool(getattr(track, "labial_veto_pass", False))
+        try:
+            clip = build_causal_clip(ring, det, read_hi, _pcm)
+            if not isinstance(clip, np.ndarray) or clip.ndim != 1 or clip.size != 22400:
+                return False
+            alk = self._rescue.score_clip(clip)
+            if (
+                alk is None
+                or not isinstance(alk, dict)
+                or not self._rescue.conservative(labial_veto_pass, alk)
+            ):
+                return False
+            _LOGGER.info(
+                "Koda check phonics rescue accept k=%.3f k_max=%.3f frame=%d",
+                float(alk["k"]),
+                float(alk["k_max"]),
+                int(alk["best_frame"]),
+            )
+            return True
+        except Exception:
+            _LOGGER.warning("Koda phonics rescue failed; keeping original rejection", exc_info=True)
+            return False
 
     def _wait_for(self, ring: Any, index: int, deadline: float) -> bool:
         while ring.end_index < index:
@@ -279,11 +325,13 @@ class KodaCheck:
         )
         return det + (lo + j) * HOP_SAMPLES
 
-    def _score_live(self, ring: Any, det: int) -> float | None:
+    def _score_live(self, ring: Any, det: int, track: Any = None) -> float | None:
+        if track is None:
+            track = _ReadTrack(ring, det)
         t_start = time.monotonic()
-        lag = max(0, ring.end_index - det) / SAMPLE_RATE
+        lag = max(0, track.end_index - det) / SAMPLE_RATE
         deadline = t_start + self._timeout_s
-        bg = _pcm(ring.read(det - 3 * SAMPLE_RATE, det - 19200))
+        bg = _pcm(track.read(det - 3 * SAMPLE_RATE, det - 19200))
         quiet = (
             bg.size > 0
             and 20
@@ -291,11 +339,11 @@ class KodaCheck:
             < self._quiet_db
             and bool(np.any(bg))
         )
-        anchor = self._anchor(ring, det, deadline)
+        anchor = self._anchor(track, det, deadline)
         if anchor is None:
             return None
         det = anchor
-        pre = _pcm(ring.read(det - self._pre_samples, det))
+        pre = _pcm(track.read(det - self._pre_samples, det))
         if pre.size == 0:
             _LOGGER.warning(
                 "Koda check has no audio before the detection; keeping the wake"
@@ -311,9 +359,9 @@ class KodaCheck:
         for n, th, early in stages:
             end = det + n
             while fed < end:
-                avail = min(ring.end_index, end)
+                avail = min(track.end_index, end)
                 if avail > fed:
-                    chunk = ring.read(fed, avail)
+                    chunk = track.read(fed, avail)
                     if len(chunk) != 2 * (avail - fed):
                         _LOGGER.info(
                             "Koda check stopped: audio after the detection is gone"
@@ -337,6 +385,7 @@ class KodaCheck:
                 and self._scorer.onset >= self._labial
             ):
                 now = time.monotonic()
+                track.labial_veto_pass = score >= th
                 _LOGGER.info(
                     "Koda check REJECT: labial onset %.2f >= %.2f in a quiet room at %d ms after the peak (score=%.2f, %.0f ms after the detection)",
                     self._scorer.onset,
@@ -355,6 +404,7 @@ class KodaCheck:
                 )
                 continue
             now = time.monotonic()
+            track.labial_veto_pass = False
             _LOGGER.info(
                 "Koda check score=%.2f threshold=%.2f %s at %d ms after the peak (%.0f ms compute, %.0f ms after the detection)",
                 score,
@@ -383,6 +433,8 @@ def load_koda_check(
     labial: float | None = None,
     quiet_db: float = -60.0,
 ) -> KodaCheck | None:
+    rescue = None
+    bundle = Path(__file__).resolve().parent / "koda_rescue_v061"
     try:
         peak = WakePeak(wake_model, wake_key) if wake_model is not None else None
         scorer = KodaScorer(model_dir)
@@ -392,6 +444,7 @@ def load_koda_check(
         scorer.score(noise[: int(pre_ms) * 16], noise[: int(post_ms) * 16])
         if peak is not None:
             peak.scores(noise[: WINDOW_SAMPLES + 7 * HOP_SAMPLES], 8)
+        rescue = load_koda_rescue(bundle)
         check = KodaCheck(
             scorer,
             threshold,
@@ -405,6 +458,7 @@ def load_koda_check(
             stop_at_drop=stop_at_drop,
             labial=labial,
             quiet_db=quiet_db,
+            rescue=rescue,
         )
     except Exception:
         _LOGGER.exception(
@@ -429,4 +483,6 @@ def load_koda_check(
         labial,
         quiet_db,
     )
+    if rescue is not None:
+        _LOGGER.info("Koda phonics conservative rescue enabled (%s)", bundle)
     return check
