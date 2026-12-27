@@ -368,6 +368,7 @@ def grounding_home_for_home(home: dict[str, Any]) -> GroundingHome:
             domain=entity["domain"],
             area=entity.get("area"),
             device_id=None,
+            device_class=entity.get("device_class"),
         )
         for index, entity in enumerate(
             [*home.get("entities", []), *(home.get("context_entities") or [])]

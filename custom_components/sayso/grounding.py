@@ -39,6 +39,179 @@ NOUN = {
 
 _ALWAYS_GROUNDED = {"GetLiveContext", "GetDateTime"}
 
+_KIND_GARAGE_GATE_DOOR = frozenset({"garage", "gate", "door"})
+_KIND_WINDOW_TREATMENTS = frozenset({"blind", "shade", "curtain", "shutter"})
+_KIND_TV = frozenset({"tv", "receiver", "projector"})
+_KIND_SPEAKER = frozenset({"speaker", "receiver"})
+_NON_DEVICE_DOMAINS = frozenset({"todo", "calendar"})
+_WHOLE_HOME_DOMAINS = frozenset({"vacuum", "lawn_mower"})
+_GENERIC_TOOL_BASENAMES = frozenset(
+    {"HassTurnOn", "HassTurnOff", "HassSetPosition", "HassStopMoving"}
+)
+_SWITCH_VERB_PREV = frozenset(
+    {"please", "and", "then", "to", "you", "just", "can", "could"}
+)
+_SWITCH_NOUN_BEFORE = frozenset({"the", "a", "my", "our", "this", "that"})
+
+_TYPE_MAP: dict[str, tuple[tuple[str, frozenset[str] | None], ...]] = {}
+for _w in (
+    "light",
+    "lights",
+    "lamp",
+    "lamps",
+    "bulb",
+    "bulbs",
+    "chandelier",
+    "lighting",
+):
+    _TYPE_MAP[_w] = (("light", None),)
+for _w in (
+    "switch",
+    "switches",
+    "plug",
+    "plugs",
+    "outlet",
+    "outlets",
+    "socket",
+    "sockets",
+):
+    _TYPE_MAP[_w] = (("switch", None),)
+for _w in ("fan", "fans"):
+    _TYPE_MAP[_w] = (("fan", None),)
+for _w in ("lock", "locks", "deadbolt", "deadbolts"):
+    _TYPE_MAP[_w] = (("lock", None),)
+for _w in ("cover", "covers"):
+    _TYPE_MAP[_w] = (("cover", None),)
+for _w in (
+    "blind",
+    "blinds",
+    "shade",
+    "shades",
+    "curtain",
+    "curtains",
+    "drape",
+    "drapes",
+    "shutter",
+    "shutters",
+):
+    _TYPE_MAP[_w] = (("cover", _KIND_WINDOW_TREATMENTS),)
+for _w in ("window", "windows"):
+    _TYPE_MAP[_w] = (("cover", frozenset({"window"})),)
+for _w in ("awning", "awnings"):
+    _TYPE_MAP[_w] = (("cover", frozenset({"awning"})),)
+for _w in ("gate", "gates"):
+    _TYPE_MAP[_w] = (("cover", frozenset({"gate"})),)
+for _w in ("door", "doors"):
+    _TYPE_MAP[_w] = (("cover", _KIND_GARAGE_GATE_DOOR),)
+for _w in ("garage", "garages"):
+    _TYPE_MAP[_w] = (("cover", frozenset({"garage"})),)
+_TYPE_MAP["garage door"] = (("cover", frozenset({"garage"})),)
+_TYPE_MAP["garage doors"] = (("cover", frozenset({"garage"})),)
+_TYPE_MAP["damper"] = (("cover", frozenset({"damper"})),)
+for _w in ("vacuum", "vacuums"):
+    _TYPE_MAP[_w] = (("vacuum", None),)
+for _w in ("climate", "thermostat", "thermostats", "ac", "temperature", "heating"):
+    _TYPE_MAP[_w] = (("climate", None),)
+_TYPE_MAP["air conditioner"] = (("climate", None),)
+_TYPE_MAP["water heater"] = (("water_heater", None),)
+for _w in ("heater", "heaters"):
+    _TYPE_MAP[_w] = (("climate", None), ("water_heater", None))
+for _w in ("tv", "tvs", "television", "televisions", "telly"):
+    _TYPE_MAP[_w] = (("media_player", _KIND_TV),)
+for _w in ("speaker", "speakers"):
+    _TYPE_MAP[_w] = (("media_player", _KIND_SPEAKER),)
+for _w in ("radio", "stereo", "music", "volume", "media", "player", "players"):
+    _TYPE_MAP[_w] = (("media_player", None),)
+for _w in ("valve", "valves"):
+    _TYPE_MAP[_w] = (("valve", None),)
+for _w in ("humidifier", "humidifiers"):
+    _TYPE_MAP[_w] = (("humidifier", None),)
+for _w in ("mower", "mowers", "lawnmower", "lawnmowers"):
+    _TYPE_MAP[_w] = (("lawn_mower", None),)
+_TYPE_MAP["lawn mower"] = (("lawn_mower", None),)
+for _w in ("scene", "scenes"):
+    _TYPE_MAP[_w] = (("scene", None),)
+for _w in ("button", "buttons"):
+    _TYPE_MAP[_w] = (("button", None),)
+for _w in (
+    "timer",
+    "timers",
+    "alarm",
+    "alarms",
+    "list",
+    "lists",
+    "oven",
+    "ovens",
+    "stove",
+    "stoves",
+    "microwave",
+    "microwaves",
+    "fridge",
+    "fridges",
+    "freezer",
+    "freezers",
+    "dishwasher",
+    "dishwashers",
+    "washer",
+    "washers",
+    "dryer",
+    "dryers",
+    "kettle",
+    "kettles",
+    "camera",
+    "cameras",
+    "doorbell",
+    "doorbells",
+    "printer",
+    "printers",
+    "phone",
+    "phones",
+    "computer",
+    "computers",
+):
+    _TYPE_MAP[_w] = ()
+_TYPE_MAP["washing machine"] = ()
+_TYPE_MAP["washing machines"] = ()
+_TYPE_MAP["coffee maker"] = ()
+_TYPE_MAP["coffee makers"] = ()
+
+_TYPE_KEYS_SORTED = sorted(
+    _TYPE_MAP.keys(),
+    key=lambda k: (len(k.split()), len(k)),
+    reverse=True,
+)
+
+_TOOL_DOMAIN = {
+    "HassSetPosition": "cover",
+    "HassStopMoving": "cover",
+    "HassClimateSetTemperature": "climate",
+    "HassFanSetSpeed": "fan",
+    "HassLightSet": "light",
+    "HassMediaPause": "media_player",
+    "HassMediaUnpause": "media_player",
+    "HassMediaNext": "media_player",
+    "HassMediaPrevious": "media_player",
+    "HassMediaPlayerMute": "media_player",
+    "HassMediaPlayerUnmute": "media_player",
+    "HassMediaSearchAndPlay": "media_player",
+    "HassSetVolume": "media_player",
+    "HassSetVolumeRelative": "media_player",
+    "HassVacuumCleanArea": "vacuum",
+    "HassVacuumStart": "vacuum",
+    "HassVacuumReturnToBase": "vacuum",
+    "HassHumidifierMode": "humidifier",
+    "HassHumidifierSetpoint": "humidifier",
+    "HassLawnMowerDock": "lawn_mower",
+    "HassLawnMowerStartMowing": "lawn_mower",
+    "HassListAddItem": "todo",
+    "HassListCompleteItem": "todo",
+    "HassListRemoveItem": "todo",
+    "get_items": "todo",
+    "get_events": "calendar",
+    "play_media": "media_player",
+    "search_media": "media_player",
+}
+
 
 @dataclass(frozen=True)
 class GroundingEntity:
@@ -48,6 +221,7 @@ class GroundingEntity:
     domain: str
     area: str | None
     device_id: str | None
+    device_class: str | None = None
 
 
 @dataclass(frozen=True)
@@ -243,7 +417,7 @@ def _area_noun_match(
     return False
 
 
-def is_grounded(
+def _grounded_by_words(
     tool_name: str, args: dict, utterance: str, home: GroundingHome
 ) -> bool:
     bare = tool_name.split("__")[-1]
@@ -270,6 +444,225 @@ def is_grounded(
     if isinstance(area, str):
         return _area_uttered(area, utterance, home)
     return True
+
+
+def _is_switch_verb(ut: list[str], i: int) -> bool:
+    if ut[i] != "switch":
+        return False
+    n = len(ut)
+    if i == 0:
+        return True
+    if ut[i - 1] in _SWITCH_VERB_PREV:
+        return True
+    if i + 1 < n and ut[i + 1] in ("on", "off"):
+        if ut[i - 1] not in _SWITCH_NOUN_BEFORE:
+            return True
+    if i + 1 < n and ut[i + 1] in _SWITCH_NOUN_BEFORE:
+        k = i + 2
+        while k < n and ut[k] not in ("on", "off"):
+            k += 1
+        if k < n:
+            return True
+    return False
+
+
+def _type_mentions_in_text(text: str) -> list[str]:
+    ut = tokens(text)
+    n = len(ut)
+    spans: list[tuple[int, int, str]] = []
+    covered = [False] * n
+    for key in _TYPE_KEYS_SORTED:
+        key_toks = key.split()
+        kn = len(key_toks)
+        if kn > n:
+            continue
+        for i in range(n - kn + 1):
+            if any(covered[i : i + kn]):
+                continue
+            if ut[i : i + kn] != key_toks:
+                continue
+            if kn == 1 and key == "switch" and _is_switch_verb(ut, i):
+                continue
+            for j in range(i, i + kn):
+                covered[j] = True
+            spans.append((i, i + kn, key))
+    spans.sort(key=lambda s: s[0])
+    collapsed: list[tuple[int, int, str]] = []
+    for span in spans:
+        if collapsed and span[0] <= collapsed[-1][1]:
+            collapsed[-1] = span
+        else:
+            collapsed.append(span)
+    return [key for _, _, key in collapsed]
+
+
+def _type_domains_for_key(key: str) -> set[str]:
+    return {dom for dom, _ in _TYPE_MAP.get(key, ())}
+
+
+def _label_maps_to_domain(label: str, domain: str) -> bool:
+    keys = _type_mentions_in_text(label)
+    if not keys:
+        return False
+    return domain in _type_domains_for_key(keys[-1])
+
+
+def _cover_kinds(entity: GroundingEntity) -> frozenset[str]:
+    if entity.device_class:
+        return frozenset({entity.device_class})
+    kinds: set[str] = set()
+    for label in labels(entity):
+        for key in _type_mentions_in_text(label):
+            for dom, word_kinds in _TYPE_MAP.get(key, ()):
+                if dom == "cover" and word_kinds:
+                    kinds.update(word_kinds)
+    return frozenset(kinds)
+
+
+def _media_implied_kinds(entity: GroundingEntity) -> frozenset[str]:
+    kinds: set[str] = set()
+    for label in labels(entity):
+        for key in _type_mentions_in_text(label):
+            for dom, word_kinds in _TYPE_MAP.get(key, ()):
+                if dom == "media_player" and word_kinds:
+                    kinds.update(word_kinds)
+    return frozenset(kinds)
+
+
+def _type_word_fits(key: str, target: GroundingEntity) -> bool:
+    for domain, kinds in _TYPE_MAP.get(key, ()):
+        if domain != target.domain:
+            continue
+        if target.domain == "cover":
+            entity_kinds = _cover_kinds(target)
+            if kinds is None:
+                return bool(entity_kinds)
+            if not entity_kinds:
+                return False
+            return bool(kinds & entity_kinds)
+        if kinds is None:
+            return True
+        if target.domain == "media_player":
+            if target.device_class:
+                return target.device_class in kinds
+            implied = _media_implied_kinds(target)
+            if implied:
+                return bool(kinds & implied)
+            return True
+        if target.device_class:
+            return target.device_class in kinds
+        return True
+    return False
+
+
+def _entity_rivals_target(other: GroundingEntity, target: GroundingEntity) -> bool:
+    if other.entity_id == target.entity_id:
+        return False
+    if other.domain in _NON_DEVICE_DOMAINS:
+        return False
+    if _matches_dom(other, target.domain):
+        return True
+    if other.domain != "switch":
+        return False
+    for label in labels(other):
+        if _label_maps_to_domain(label, target.domain):
+            return True
+    return False
+
+
+def _single_domain(tool_name: str) -> str | None:
+    basename = tool_name.split("__")[-1]
+    if basename in _GENERIC_TOOL_BASENAMES:
+        return None
+    return _TOOL_DOMAIN.get(basename)
+
+
+def _cover_is_garage_gate_door(target: GroundingEntity) -> bool:
+    if target.device_class in _KIND_GARAGE_GATE_DOOR:
+        return True
+    for label in labels(target):
+        for key in _type_mentions_in_text(label):
+            for dom, kinds in _TYPE_MAP.get(key, ()):
+                if dom == "cover" and kinds and kinds & _KIND_GARAGE_GATE_DOOR:
+                    return True
+    return False
+
+
+def _is_satellite(entity: GroundingEntity, home: GroundingHome) -> bool:
+    return (
+        home.satellite_device_id is not None
+        and entity.device_id is not None
+        and entity.device_id == home.satellite_device_id
+    )
+
+
+def _sole_device_grounded(
+    tool_name: str, args: dict, utterance: str, home: GroundingHome
+) -> bool:
+    name = args.get("name")
+    if not isinstance(name, str):
+        return False
+    needle = name.casefold().strip()
+    matches = [e for e in home.entities if needle in labels(e)]
+    if len(matches) != 1:
+        return False
+    target = matches[0]
+    if _is_satellite(target, home) or target.domain in _NON_DEVICE_DOMAINS:
+        return False
+    room = mentioned_area(utterance, home)
+    candidates = [e for e in home.entities if not _is_satellite(e, home)]
+    if target.domain in _WHOLE_HOME_DOMAINS:
+        scope = candidates
+    elif room is not None and target.area is not None:
+        if room.casefold() != target.area.casefold():
+            return False
+        scope = [e for e in candidates if (e.area or "").casefold() == room.casefold()]
+    else:
+        scope = candidates
+    if target not in scope:
+        return False
+    if sum(1 for e in scope if e.domain == target.domain) != 1:
+        return False
+    for other in scope:
+        if _entity_rivals_target(other, target):
+            return False
+    effective = _type_mentions_in_text(utterance)
+    basename = tool_name.split("__")[-1]
+    if target.domain == "lock":
+        if basename != "HassTurnOn" or not effective:
+            return False
+    elif target.domain == "cover":
+        if not effective:
+            return False
+        if _cover_is_garage_gate_door(target):
+            if basename != "HassTurnOff":
+                return False
+        elif basename not in {
+            "HassTurnOn",
+            "HassTurnOff",
+            "HassSetPosition",
+            "HassStopMoving",
+        }:
+            return False
+    if effective:
+        return any(_type_word_fits(key, target) for key in effective)
+    if target.domain in {"lock", "cover"}:
+        return False
+    ut = tokens(utterance)
+    for other in home.entities:
+        if other is target:
+            continue
+        if any(_phrase_in_utterance(label, ut) for label in labels(other)):
+            return False
+    return _single_domain(tool_name) == target.domain
+
+
+def is_grounded(
+    tool_name: str, args: dict, utterance: str, home: GroundingHome
+) -> bool:
+    return _grounded_by_words(
+        tool_name, args, utterance, home
+    ) or _sole_device_grounded(tool_name, args, utterance, home)
 
 
 def clarify(

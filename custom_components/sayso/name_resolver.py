@@ -12,6 +12,7 @@ from .grounding import (
     Clarification,
     GroundingEntity,
     GroundingHome,
+    _TOOL_DOMAIN,
     _matches_dom,
     _phrase_in_utterance,
     call_domain,
@@ -21,37 +22,6 @@ from .grounding import (
     labels,
     tokens,
 )
-
-_TOOL_DOMAIN = {
-    "HassSetPosition": "cover",
-    "HassStopMoving": "cover",
-    "HassClimateSetTemperature": "climate",
-    "HassFanSetSpeed": "fan",
-    "HassLightSet": "light",
-    "HassMediaPause": "media_player",
-    "HassMediaUnpause": "media_player",
-    "HassMediaNext": "media_player",
-    "HassMediaPrevious": "media_player",
-    "HassMediaPlayerMute": "media_player",
-    "HassMediaPlayerUnmute": "media_player",
-    "HassMediaSearchAndPlay": "media_player",
-    "HassSetVolume": "media_player",
-    "HassSetVolumeRelative": "media_player",
-    "HassVacuumCleanArea": "vacuum",
-    "HassVacuumStart": "vacuum",
-    "HassVacuumReturnToBase": "vacuum",
-    "HassHumidifierMode": "humidifier",
-    "HassHumidifierSetpoint": "humidifier",
-    "HassLawnMowerDock": "lawn_mower",
-    "HassLawnMowerStartMowing": "lawn_mower",
-    "HassListAddItem": "todo",
-    "HassListCompleteItem": "todo",
-    "HassListRemoveItem": "todo",
-    "get_items": "todo",
-    "get_events": "calendar",
-    "play_media": "media_player",
-    "search_media": "media_player",
-}
 
 
 @dataclass(frozen=True)

@@ -581,6 +581,7 @@ def _grounding_home(
                 state.domain,
                 area_name,
                 entry.device_id if entry is not None else None,
+                state.attributes.get("device_class"),
             )
         )
     return GroundingHome(
