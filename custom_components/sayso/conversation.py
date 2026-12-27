@@ -93,18 +93,14 @@ from .compact_prompt import (
     strip_tool_namespaces,
 )
 from .grounding import (
-    Clarification,
     GroundingEntity,
     GroundingHome,
     call_domain,
-    clarify,
-    is_grounded,
-    drop_unspoken_area,
     support,
     tokens,
     word_ratio,
 )
-from .name_resolver import ask_speech, resolve_names
+from .name_resolver import check_calls
 from .routing import (
     build_routing_catalog,
     build_routing_preferences,
@@ -585,6 +581,7 @@ def _grounding_home(
                 state.domain,
                 area_name,
                 entry.device_id if entry is not None else None,
+                state.attributes.get("device_class"),
             )
         )
     return GroundingHome(
@@ -936,46 +933,15 @@ class SaySoConversationEntity(
                     turn.user_input,
                     turn.user_input.as_llm_context(DOMAIN).assistant,
                 )
-                normalized: list[tuple[ToolCall, dict]] = []
-                for call, args in validated:
-                    new_args = drop_unspoken_area(
-                        call.name, args, turn.user_input.text, home
-                    )
-                    if new_args is not args:
-                        parse_span.metadata["area_dropped"] = {
-                            "tool": call.name,
-                            "name": args.get("name"),
-                            "area": args.get("area"),
-                        }
-                    normalized.append((call, new_args))
-                validated = normalized
-                resolved = resolve_names(validated, turn.user_input.text, home)
-                ask_index = None
-                rename_records = []
-                for i, rc in enumerate(resolved):
-                    if rc.new_name is not None:
-                        rename_records.append(
-                            {
-                                "tool": rc.call.name,
-                                "old_name": rc.old_name,
-                                "new_name": rc.new_name,
-                                "phrase": rc.phrase,
-                                "tier": rc.tier,
-                            }
-                        )
-                    if rc.ask is not None and ask_index is None:
-                        ask_index = i
-                if rename_records:
-                    parse_span.metadata["name_resolver"] = rename_records
-                if ask_index is not None:
-                    i = ask_index
-                    owners = resolved[i].ask or ()
-                    speech = ask_speech(owners)
-                    clar = Clarification(
-                        speech=speech,
-                        options=owners,
-                    )
-                    validated = [(rc.call, rc.args) for rc in resolved]
+                checked = check_calls(validated, turn.user_input.text, home)
+                for record in checked.area_dropped:
+                    parse_span.metadata["area_dropped"] = record
+                if checked.rename_records:
+                    parse_span.metadata["name_resolver"] = list(checked.rename_records)
+                validated = checked.validated
+                if checked.clarification is not None:
+                    clar = checked.clarification
+                    i = checked.clarify_index or 0
                     parse_span.metadata["clarify"] = clar.speech
                     trace.close(parse_span, success=False)
                     if clar.options:
@@ -988,22 +954,6 @@ class SaySoConversationEntity(
                             now + HELD_CALL_TTL,
                         )
                     return turn.text(clar.speech)
-                validated = [(rc.call, rc.args) for rc in resolved]
-                for i, (call, args) in enumerate(validated):
-                    if not is_grounded(call.name, args, turn.user_input.text, home):
-                        clar = clarify(call.name, args, turn.user_input.text, home)
-                        parse_span.metadata["clarify"] = clar.speech
-                        trace.close(parse_span, success=False)
-                        if clar.options:
-                            now = time.monotonic()
-                            self._prune(self._held, now)
-                            self._held[chat_log.conversation_id] = _Held(
-                                [c for c, _ in validated],
-                                i,
-                                clar.options,
-                                now + HELD_CALL_TTL,
-                            )
-                        return turn.text(clar.speech)
             trace.close(parse_span)
             action_span = trace.open(
                 Stage.HA_ACTION, **action_metadata(validated, tool_map)

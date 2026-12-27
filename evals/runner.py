@@ -32,7 +32,7 @@ from evals.outcomes import (
 from evals.scorer import check_gates, map_plain_tool_names, score, summarize
 from custom_components.sayso.completion import ToolCall
 from custom_components.sayso.grounding import GroundingEntity, GroundingHome
-from custom_components.sayso.name_resolver import ask_speech, resolve_names
+from custom_components.sayso.name_resolver import check_calls
 from sayso_contract import area_context as _area_context
 from sayso_contract import compact_prompt as _compact_prompt
 from sayso_contract import tool_schema
@@ -368,6 +368,7 @@ def grounding_home_for_home(home: dict[str, Any]) -> GroundingHome:
             domain=entity["domain"],
             area=entity.get("area"),
             device_id=None,
+            device_class=entity.get("device_class"),
         )
         for index, entity in enumerate(
             [*home.get("entities", []), *(home.get("context_entities") or [])]
@@ -399,21 +400,22 @@ def _resolved_turn(
         )
         for index, call in enumerate(turn.calls)
     ]
-    if not validated or not any(
-        isinstance(args.get("name"), str) for _, args in validated
-    ):
+    if not validated:
         return turn
-    resolved = resolve_names(validated, utterance, grounding_home_for_home(home))
-    ask_index = next((i for i, rc in enumerate(resolved) if rc.ask is not None), None)
-    if ask_index is not None:
-        owners = resolved[ask_index].ask or ()
-        speech = ask_speech(owners)
-        return Turn(raw=turn.raw, text=speech, calls=[], parse_error=None, violations=[])
+    checked = check_calls(validated, utterance, grounding_home_for_home(home))
+    if checked.clarification is not None:
+        return Turn(
+            raw=turn.raw,
+            text=checked.clarification.speech,
+            calls=[],
+            parse_error=None,
+            violations=[],
+        )
     return Turn(
         raw=turn.raw,
         text=turn.text,
         calls=[
-            {"name": rc.call.name, "arguments": rc.args} for rc in resolved
+            {"name": call.name, "arguments": args} for call, args in checked.validated
         ],
         parse_error=turn.parse_error,
         violations=turn.violations,
