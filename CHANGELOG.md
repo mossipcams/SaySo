@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.27.0](https://github.com/mossipcams/SaySo/compare/1.26.0...1.27.0) (2026-12-27)
+
+
+### Features
+
+* **satellite:** add conservative Koda phonics rescue ([899064d](https://github.com/mossipcams/SaySo/commit/899064d239794dc30e0451ec9c32c98797a6d075))
+
+
+### Bug Fixes
+
+* **conversation:** wait only for media actions and keep the retry limit ([85151dd](https://github.com/mossipcams/SaySo/commit/85151ddb8921d34a21fcee480fc69d398bfd3cb5))
+* **ducking:** leave idle media players alone ([19f3784](https://github.com/mossipcams/SaySo/commit/19f3784bff4f73ea68491ffcaab8ac30bbb2496f))
+* **evals:** run the live grounding check in the eval runner ([4c87319](https://github.com/mossipcams/SaySo/commit/4c8731998107ac1427ff7779927e3181e0328c56))
+* **grounding:** allow the only device of the type the user named ([7663ad7](https://github.com/mossipcams/SaySo/commit/7663ad7eecb994ce99b7d23ca8233cb6cafc2e43))
+
+
+### Documentation
+
+* **satellite:** clarify Koda rescue bundle runbook ([e96e000](https://github.com/mossipcams/SaySo/commit/e96e000304b7891a3ff76b3045e98576bf7a26f8))
+
 ## [1.26.0](https://github.com/mossipcams/SaySo/compare/1.25.0...1.26.0) (2026-12-23)
 
 
