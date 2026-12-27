@@ -9,11 +9,15 @@ from .const import ERROR_CHOOSE
 from .grounding import (
     GENERIC,
     NOUN,
+    Clarification,
     GroundingEntity,
     GroundingHome,
     _matches_dom,
     _phrase_in_utterance,
     call_domain,
+    clarify,
+    drop_unspoken_area,
+    is_grounded,
     labels,
     tokens,
 )
@@ -288,3 +292,64 @@ def resolve_names(
     return [
         _resolve_one(c, dict(a), parts[i], home) for i, (c, a) in enumerate(validated)
     ]
+
+
+@dataclass(frozen=True)
+class CheckedCalls:
+    validated: list[tuple[ToolCall, dict[str, Any]]]
+    clarification: Clarification | None
+    clarify_index: int | None
+    area_dropped: tuple[dict[str, Any], ...]
+    rename_records: tuple[dict[str, Any], ...]
+
+
+def check_calls(
+    validated: list[tuple[ToolCall, dict[str, Any]]],
+    utterance: str,
+    home: GroundingHome,
+) -> CheckedCalls:
+    normalized: list[tuple[ToolCall, dict[str, Any]]] = []
+    area_dropped: list[dict[str, Any]] = []
+    for call, args in validated:
+        new_args = drop_unspoken_area(call.name, args, utterance, home)
+        if new_args is not args:
+            area_dropped.append(
+                {"tool": call.name, "name": args.get("name"), "area": args.get("area")}
+            )
+        normalized.append((call, new_args))
+    resolved = resolve_names(normalized, utterance, home)
+    rename_records: list[dict[str, Any]] = []
+    ask_index: int | None = None
+    for i, rc in enumerate(resolved):
+        if rc.new_name is not None:
+            rename_records.append(
+                {
+                    "tool": rc.call.name,
+                    "old_name": rc.old_name,
+                    "new_name": rc.new_name,
+                    "phrase": rc.phrase,
+                    "tier": rc.tier,
+                }
+            )
+        if rc.ask is not None and ask_index is None:
+            ask_index = i
+    checked = [(rc.call, rc.args) for rc in resolved]
+    if ask_index is not None:
+        owners = resolved[ask_index].ask or ()
+        return CheckedCalls(
+            checked,
+            Clarification(speech=ask_speech(owners), options=owners),
+            ask_index,
+            tuple(area_dropped),
+            tuple(rename_records),
+        )
+    for i, (call, args) in enumerate(checked):
+        if not is_grounded(call.name, args, utterance, home):
+            return CheckedCalls(
+                checked,
+                clarify(call.name, args, utterance, home),
+                i,
+                tuple(area_dropped),
+                tuple(rename_records),
+            )
+    return CheckedCalls(checked, None, None, tuple(area_dropped), tuple(rename_records))
