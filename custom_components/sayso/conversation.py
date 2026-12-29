@@ -48,6 +48,7 @@ from .boundary import (
     validation_failure_code,
 )
 from .client import ChatCompletionResult, ToolCall
+from .completion import call_id
 from .const import (
     COMPACT_PROMPT_FORMATS,
     ABSENT_DEVICE_DENIAL,
@@ -100,6 +101,7 @@ from .grounding import (
     tokens,
     word_ratio,
 )
+from .guards import Guarded, guard_calls
 from .name_resolver import check_calls
 from .routing import (
     build_routing_catalog,
@@ -828,6 +830,11 @@ class SaySoConversationEntity(
 
         if result.tool_calls:
             return await self._async_run_tool_calls(turn, result.tool_calls)
+        added = self._guard(turn, []).calls
+        if added:
+            return await self._async_run_tool_calls(
+                turn, [ToolCall(id=call_id(), name=n, arguments=a) for n, a in added]
+            )
         if not (result.content or "").strip():
             return turn.error(
                 ERROR_EMPTY_RESPONSE,
@@ -835,6 +842,33 @@ class SaySoConversationEntity(
                 error_type=ErrorType.EMPTY_RESPONSE,
             )
         return turn.text(result.content)
+
+    def _guard(self, turn: _Turn, calls: list[ToolCall]) -> Guarded:
+        if turn.chat_log.llm_api is None:
+            return Guarded([])
+        return guard_calls(
+            [(call.name, call.arguments) for call in calls],
+            turn.user_input.text,
+            _grounding_home(
+                self.hass,
+                turn.user_input,
+                turn.user_input.as_llm_context(DOMAIN).assistant,
+            ),
+            [tool.name for tool in turn.chat_log.llm_api.tools],
+        )
+
+    def _hold(
+        self,
+        conversation_id: str,
+        calls: list[ToolCall],
+        index: int,
+        options: tuple[GroundingEntity, ...],
+    ) -> None:
+        now = time.monotonic()
+        self._prune(self._held, now)
+        self._held[conversation_id] = _Held(
+            calls, index, options, now + HELD_CALL_TTL
+        )
 
     async def _async_run_tool_calls(
         self,
@@ -878,6 +912,26 @@ class SaySoConversationEntity(
                 return turn.boundary_failure(
                     BoundaryFailureCode.UNAVAILABLE_TOOL, phase
                 )
+
+            if not suppress_grounding and not tools_executed:
+                guarded = self._guard(turn, current)
+                if guarded.applied:
+                    parse_span.metadata["guards"] = list(guarded.applied)
+                    if guarded.speech is not None:
+                        trace.close(parse_span, success=False)
+                        if guarded.options:
+                            self._hold(
+                                chat_log.conversation_id, current, 0, guarded.options
+                            )
+                        return turn.text(guarded.speech)
+                    current = [
+                        replace(
+                            current[i] if i < len(current) else current[0],
+                            name=name,
+                            arguments=arguments,
+                        )
+                        for i, (name, arguments) in enumerate(guarded.calls)
+                    ]
 
             contract_failures = _contract_failures(
                 current, compiled_tools, turn.exposed_domains
@@ -945,13 +999,11 @@ class SaySoConversationEntity(
                     parse_span.metadata["clarify"] = clar.speech
                     trace.close(parse_span, success=False)
                     if clar.options:
-                        now = time.monotonic()
-                        self._prune(self._held, now)
-                        self._held[chat_log.conversation_id] = _Held(
+                        self._hold(
+                            chat_log.conversation_id,
                             [c for c, _ in validated],
                             i,
                             clar.options,
-                            now + HELD_CALL_TTL,
                         )
                     return turn.text(clar.speech)
             trace.close(parse_span)
