@@ -5,6 +5,7 @@ import os
 import sys
 from functools import partial
 
+from . import wake_led
 from .cli import _pulse_device
 from .config import load_config
 from .events import install_voice_handlers
@@ -69,6 +70,7 @@ def _build_wake_provider(
 
 
 def main() -> None:
+    wake_led.stop_thinking()
     cfg = load_config()
 
     argv = [
