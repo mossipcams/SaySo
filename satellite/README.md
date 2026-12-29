@@ -98,10 +98,36 @@ if the wake is rejected. Its keys are:
 
 With the Koda check off, `koda_stream` detections run without a veto.
 
-The wake LED (`wake_led.py`) flashes the eMeet mute LED twice on each wake. The
-thinking blink uses the eMeet ring signal via its hidraw node, falling back
-to the mute LED when no hidraw node exists. It is best effort: it logs at debug
-and does nothing when neither a hidraw node nor a `/sys/class/leds/input*::mute` device exists.
+### ReSpeaker XVF3800
+
+Set `audio.input_device` to the board's PipeWire source. The board's default
+stereo output is one processed channel plus one speech-recognition channel; to
+use only the four-mic speech-recognition beam run Seeed's `xvf_host.py`
+`AUDIO_MGR_OP_L --values 7 3` and `AUDIO_MGR_OP_R --values 7 3`. This is lost
+on power loss unless `SAVE_CONFIGURATION` is run.
+
+The wake LED (`wake_led.py`) drives the ReSpeaker XVF3800 12-LED ring when the
+ReSpeaker (`2886:001a`) is connected: `flash()` shows the direction effect (dim
+blue base, bright cyan toward the voice), `start_thinking()` flashes green
+(0.25 s on and off), and `stop_thinking()` turns the ring off. Listening and
+thinking each turn off after 30 s if no newer call arrives. When the ReSpeaker
+is not connected, the eMeet behaviour is unchanged: the mute LED flashes twice
+on wake and the thinking blink uses the eMeet ring signal via its hidraw node,
+falling back to the mute LED when no hidraw node exists. It is best effort: it
+logs at debug and does nothing when neither a hidraw node nor a
+`/sys/class/leds/input*::mute` device exists. When the ReSpeaker is connected
+but not writable, it logs one warning naming the udev rule below and never
+falls back to the eMeet lights.
+
+Install the udev rule so the service can open `/dev/bus/usb/*/*` for the
+ReSpeaker, then reload udev and trigger the rule for that device:
+
+```bash
+sudo install -m 0644 satellite/udev/60-sayso-respeaker.rules /etc/udev/rules.d/60-sayso-respeaker.rules
+sudo udevadm control --reload
+sudo udevadm trigger --subsystem-match=usb --action=add \
+  --attr-match=idVendor=2886 --attr-match=idProduct=001a
+```
 
 ### Wake mining (opt-in)
 

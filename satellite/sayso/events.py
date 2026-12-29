@@ -257,6 +257,7 @@ def install_voice_handlers(
         def _abandon(reason: str) -> None:
             if not _claim():
                 return
+            wake_led.stop_thinking()
             wake_capture_id = getattr(connection, "_sayso_wake_capture_id", None)
             if wake_miner is not None and wake_capture_id:
                 wake_miner.publish_wake_outcome(
@@ -280,9 +281,11 @@ def install_voice_handlers(
 
         def _open_microphone() -> None:
             if self.state.muted or not self._pipeline_active:
-                if _claim() and wake_hook is not None:
-                    wake_hook.discard_detection()
-                    wake_hook.resume()
+                if _claim():
+                    wake_led.stop_thinking()
+                    if wake_hook is not None:
+                        wake_hook.discard_detection()
+                        wake_hook.resume()
                 return
             if not _claim():
                 return
