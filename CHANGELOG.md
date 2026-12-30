@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.28.0](https://github.com/mossipcams/SaySo/compare/1.27.0...1.28.0) (2026-12-30)
+
+
+### Features
+
+* **conversation:** guard tool calls against common small-model mistakes ([12097d6](https://github.com/mossipcams/SaySo/commit/12097d65680cab2b9d778e516e4a3850c581c627))
+* **satellite:** control the ReSpeaker ring lights ([eec4842](https://github.com/mossipcams/SaySo/commit/eec4842761fcca1c52a2f81611eddf63c1f2e53b))
+
+
+### Bug Fixes
+
+* **satellite:** let the wake word silence a ringing timer ([9d61bbb](https://github.com/mossipcams/SaySo/commit/9d61bbb143e0ae3dac935b7eb72c8ff35a1d4fa4))
+* **satellite:** require a stop phrase to end a ringing timer ([9764f12](https://github.com/mossipcams/SaySo/commit/9764f12c452bd461a4ad01af3ca0874555bc2e4f))
+* **satellite:** stop a ringing timer with a spoken stop phrase ([c8769c9](https://github.com/mossipcams/SaySo/commit/c8769c9e23917aac70430edcf5538e92019b6f87))
+
 ## [1.27.0](https://github.com/mossipcams/SaySo/compare/1.26.0...1.27.0) (2026-12-27)
 
 
