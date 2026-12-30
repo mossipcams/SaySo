@@ -8,6 +8,7 @@ import time
 from typing import Any, Callable, Dict, Type
 
 from . import wake_led
+from .alarm_stop import is_alarm_stop, ringing_timer_name_words
 from .config import SoundsCfg
 from .tracing import SatelliteTracer
 from .wake.hook import SaySoExternalWakeHook
@@ -283,6 +284,14 @@ def install_voice_handlers(
             if self.state.muted or not self._pipeline_active:
                 if _claim():
                     wake_led.stop_thinking()
+                    unduck = getattr(self, "unduck", None)
+                    if callable(unduck):
+                        try:
+                            unduck()
+                        except Exception:
+                            _LOGGER.exception(
+                                "Could not unduck after microphone open was skipped"
+                            )
                     if wake_hook is not None:
                         wake_hook.discard_detection()
                         wake_hook.resume()
@@ -365,6 +374,12 @@ def install_voice_handlers(
 
     def _fail_turn(self: Any, stage: str, error: str, capture_reason: str) -> None:
         _cancel_vad_warmup(self)
+        unduck = getattr(self, "unduck", None)
+        if callable(unduck):
+            try:
+                unduck()
+            except Exception:
+                _LOGGER.exception("Could not unduck after turn failure")
         trace.fail(stage, error)
         _finish_capture(self, transcript="", failed_reason=capture_reason)
         self._chime_rearm_pending = True
@@ -387,6 +402,26 @@ def install_voice_handlers(
         original_stop_listening: Callable[..., None] = pipeline.stop_listening
         original_handle_audio: Callable[..., None] = pipeline.handle_audio
 
+        def _abort_ringing_alarm(self: Any, transcript: str) -> bool:
+            timer_alarm = getattr(self.state, "timer_alarm", None)
+            if timer_alarm is None or not getattr(timer_alarm, "ringing", False):
+                return False
+            if not is_alarm_stop(transcript, ringing_timer_name_words(self.state)):
+                return False
+            _finish_capture(self, transcript=transcript)
+            timer_alarm.stop_ringing(report_idle=False)
+            self._sayso_failure_token = None
+            self._chime_rearm_pending = False
+            self._sayso_vetoed = True
+            self._sayso_stt_done = True
+            wake_led.stop_thinking()
+            _cancel_vad_warmup(self)
+            original_stop_listening(self)
+            trace.finish()
+            if wake_hook is not None:
+                wake_hook.rearm()
+            return True
+
         def handle_voice_event(
             self,
             event_type: VoiceAssistantEventType,
@@ -394,6 +429,10 @@ def install_voice_handlers(
         ) -> None:
             if getattr(self, "_sayso_vetoed", False):
                 _LOGGER.debug("Dropping %s from the run the Koda check aborted", event_type)
+                return
+            if event_type == event_stt_end and _abort_ringing_alarm(
+                self, data.get("text", "")
+            ):
                 return
             original_handle_voice_event(self, event_type, data)
 
@@ -529,7 +568,22 @@ def install_voice_handlers(
 
     protocol.send_messages = send_messages
 
+    def _wrap_duck(pipeline: type) -> None:
+        original_duck: Callable[..., None] | None = getattr(pipeline, "duck", None)
+
+        def duck(self: Any, *args: Any, **kwargs: Any) -> None:
+            if original_duck is not None:
+                original_duck(self, *args, **kwargs)
+            owner = args[0] if args else kwargs.get("owner", "conversation")
+            if owner == "conversation":
+                alarm_player = getattr(self.state, "alarm_player", None)
+                if alarm_player is not None:
+                    alarm_player.duck("conversation", factor=0.0)
+
+        pipeline.duck = duck
+
     for pipeline in (StandardPipeline, WakeWordVerificationPipeline):
+        _wrap_duck(pipeline)
         handle_voice_event, tts_finished, stop_listening, handle_audio = _pipeline_hooks(
             pipeline
         )

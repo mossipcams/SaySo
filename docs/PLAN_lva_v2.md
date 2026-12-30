@@ -280,7 +280,7 @@ v2.2.1 quotes: `LVA timers.py` (910 lines) and `LVA satellite.py:741` (`handle_t
 
 Overlay: no timer sync code. Only dead writes at `events.py:254-255` (`_timer_finished`, `_timer_ring_start`), which v2.2.1 never reads.
 
-Verdict: **no overlap.** Remove the two dead writes in slice 4. Note: `standard.py` has no `stop_ringing` call. Only `wake_word_verification.py:562` stops a ringing timer on wake. The standard path matches the overlay's current behavior, so no timer change is needed.
+Verdict: **no overlap.** Remove the two dead writes in slice 4. Note: `standard.py:556` (`_begin_conversation`) does call `stop_ringing` for upstream wake flows, but the overlay's `wakeup` replaces that path. Ringing timers are stopped on transcript match instead; see `docs/PLAN_alarm_stop.md`.
 
 ### 6.4 START_LISTENING_SOUND (#729 reverted by #752)
 
