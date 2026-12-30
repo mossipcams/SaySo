@@ -242,6 +242,9 @@ def install_voice_handlers(
         self._emit(LVAEvent.WAKE_WORD_DETECTED)
         wake_led.flash()
         self.duck()
+        timer_alarm = getattr(self.state, "timer_alarm", None)
+        if timer_alarm is not None:
+            timer_alarm.stop_ringing(report_idle=False)
         trace.upload_started()
 
         settled = threading.Lock()
