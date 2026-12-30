@@ -39,6 +39,12 @@ NOUN = {
 
 _ALWAYS_GROUNDED = {"GetLiveContext", "GetDateTime"}
 
+OWN_SPEAKER_TOOLS = frozenset({"HassSetVolume", "HassSetVolumeRelative"})
+_OWN_SPEAKER = re.compile(
+    r"\byour volume\b|\b(?:turn|bring) yourself (?:up|down)\b|"
+    r"(?:\bthe|\bturn|\bset) speaker(?: volume)?\b"
+)
+
 _KIND_GARAGE_GATE_DOOR = frozenset({"garage", "gate", "door"})
 _KIND_WINDOW_TREATMENTS = frozenset({"blind", "shade", "curtain", "shutter"})
 _KIND_TV = frozenset({"tv", "receiver", "projector"})
@@ -417,6 +423,24 @@ def _area_noun_match(
     return False
 
 
+def _unique_word_spoken(
+    entity: GroundingEntity, utterance: str, home: GroundingHome
+) -> bool:
+    if entity.domain in {"lock", "cover"}:
+        return False
+    areas = {t for area in home.areas for t in tokens(area)}
+    words = {t for label in labels(entity) for t in tokens(label)}
+    others = {
+        t
+        for other in home.entities
+        if other.entity_id != entity.entity_id
+        for label in labels(other)
+        for t in tokens(label)
+    }
+    unique = {t for t in words - GENERIC - areas - others if len(t) > 3}
+    return bool(unique & set(tokens(utterance)))
+
+
 def _grounded_by_words(
     tool_name: str, args: dict, utterance: str, home: GroundingHome
 ) -> bool:
@@ -430,6 +454,8 @@ def _grounded_by_words(
         if matches:
             first = matches[0]
             if max(support(l, utterance) for l in labels(first)) >= 0.5:
+                return True
+            if _unique_word_spoken(first, utterance, home):
                 return True
             return _area_noun_match(first, utterance, home)
         for area_name, aliases in home.areas.items():
@@ -657,12 +683,46 @@ def _sole_device_grounded(
     return _single_domain(tool_name) == target.domain
 
 
+def own_speaker(utterance: str, home: GroundingHome) -> GroundingEntity | None:
+    text = " ".join(tokens(utterance))
+    if not _OWN_SPEAKER.search(text):
+        return None
+    players = [e for e in home.entities if e.domain == "media_player"]
+    own = [e for e in players if _is_satellite(e, home)]
+    if len(own) != 1:
+        return None
+    room = mentioned_area(utterance, home)
+    if room is not None and room.casefold() != (home.satellite_area or "").casefold():
+        return None
+    spoken = text.split()
+    if any(
+        _phrase_in_utterance(label, spoken)
+        for player in players
+        if player is not own[0]
+        for label in labels(player)
+        if set(tokens(label)) - {"speaker"}
+    ):
+        return None
+    return own[0]
+
+
+def _own_speaker_grounded(
+    tool_name: str, args: dict, utterance: str, home: GroundingHome
+) -> bool:
+    if tool_name.split("__")[-1] not in OWN_SPEAKER_TOOLS:
+        return False
+    own = own_speaker(utterance, home)
+    return own is not None and args.get("name") == own.name
+
+
 def is_grounded(
     tool_name: str, args: dict, utterance: str, home: GroundingHome
 ) -> bool:
-    return _grounded_by_words(
-        tool_name, args, utterance, home
-    ) or _sole_device_grounded(tool_name, args, utterance, home)
+    return (
+        _grounded_by_words(tool_name, args, utterance, home)
+        or _sole_device_grounded(tool_name, args, utterance, home)
+        or _own_speaker_grounded(tool_name, args, utterance, home)
+    )
 
 
 def clarify(
