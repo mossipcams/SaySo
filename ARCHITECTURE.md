@@ -184,7 +184,10 @@ The SaySo overlay owns:
 
 The satellite does not perform speech-to-text, text-to-speech, language
 understanding, model inference, or Home Assistant action execution. It never
-communicates directly with llama.cpp.
+communicates directly with llama.cpp. While a timer alarm is ringing, it may
+silence that alarm during a voice turn and stop it when Home Assistant's
+transcript matches a fixed word list. That match is not language understanding
+and does not run a Home Assistant action.
 
 Wake detection runs locally on processed PCM. By default it does not retain
 audio. When `wake_word.mine_dir` is set, the satellite may retain bounded,
