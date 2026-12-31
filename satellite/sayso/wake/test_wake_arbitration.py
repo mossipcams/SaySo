@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 import numpy as np
 import pytest
@@ -23,6 +24,14 @@ from satellite.sayso.wake.arbitration import (
 )
 
 PHRASE = "sayso"
+
+
+def _run_async(coro_fn: Callable[[], Awaitable[None]]) -> Callable[[], None]:
+    @functools.wraps(coro_fn)
+    def wrapper() -> None:
+        asyncio.run(coro_fn())
+
+    return wrapper
 
 
 def _claim_wire(
@@ -244,6 +253,7 @@ def test_known_pcm_energy_stable() -> None:
     assert math.isclose(second - first, 2.5, abs_tol=0.05)
 
 
+@_run_async
 async def test_claim_wins_with_no_peers() -> None:
     hub = FakeDatagramHub()
     arbiter = _arbiter(hub, arbiter_id="solo")
@@ -257,6 +267,7 @@ async def test_claim_wins_with_no_peers() -> None:
         await arbiter.stop()
 
 
+@_run_async
 async def test_claim_loses_to_louder_initial_rival() -> None:
     hub = FakeDatagramHub()
     arbiter = _arbiter(hub, arbiter_id="low")
@@ -272,6 +283,7 @@ async def test_claim_loses_to_louder_initial_rival() -> None:
         await arbiter.stop()
 
 
+@_run_async
 async def test_claim_exact_energy_tie_breaks_on_lower_id() -> None:
     hub = FakeDatagramHub()
     arbiter = _arbiter(hub, arbiter_id="zzz")
@@ -287,6 +299,7 @@ async def test_claim_exact_energy_tie_breaks_on_lower_id() -> None:
         await arbiter.stop()
 
 
+@_run_async
 async def test_claim_wins_exact_tie_when_own_id_lower() -> None:
     hub = FakeDatagramHub()
     arbiter = _arbiter(hub, arbiter_id="aaa")
@@ -302,6 +315,7 @@ async def test_claim_wins_exact_tie_when_own_id_lower() -> None:
         await arbiter.stop()
 
 
+@_run_async
 async def test_different_phrase_ignored() -> None:
     hub = FakeDatagramHub()
     arbiter = _arbiter(hub, arbiter_id="mine")
@@ -316,6 +330,7 @@ async def test_different_phrase_ignored() -> None:
         await arbiter.stop()
 
 
+@_run_async
 async def test_duplicate_claim_nonce_ignored() -> None:
     hub = FakeDatagramHub()
     arbiter = _arbiter(hub, arbiter_id="mine")
@@ -331,6 +346,7 @@ async def test_duplicate_claim_nonce_ignored() -> None:
         await arbiter.stop()
 
 
+@_run_async
 async def test_hello_direct_reply_and_unicast_peer() -> None:
     hub = FakeDatagramHub()
     a = _arbiter(hub, arbiter_id="alpha")
@@ -346,6 +362,7 @@ async def test_hello_direct_reply_and_unicast_peer() -> None:
         await b.stop()
 
 
+@_run_async
 async def test_two_arbiters_on_fake_network_agree() -> None:
     hub = FakeDatagramHub()
     low = _arbiter(hub, arbiter_id="low", nonce=11)
@@ -365,6 +382,7 @@ async def test_two_arbiters_on_fake_network_agree() -> None:
         await high.stop()
 
 
+@_run_async
 async def test_several_rivals_pick_loudest() -> None:
     hub = FakeDatagramHub()
     arbiter = _arbiter(hub, arbiter_id="mid")
@@ -404,6 +422,7 @@ async def _inject_after_window(
     hub.inject(arbiter, wire)
 
 
+@_run_async
 async def test_wait_late_louder_rival_causes_loss() -> None:
     hub = FakeDatagramHub()
     arbiter = _arbiter(hub, arbiter_id="own", window_ms=100)
@@ -430,6 +449,7 @@ async def test_wait_late_louder_rival_causes_loss() -> None:
         await arbiter.stop()
 
 
+@_run_async
 async def test_wait_late_equal_energy_lower_id_wins() -> None:
     hub = FakeDatagramHub()
     arbiter = _arbiter(hub, arbiter_id="zzz", window_ms=100)
@@ -456,6 +476,7 @@ async def test_wait_late_equal_energy_lower_id_wins() -> None:
         await arbiter.stop()
 
 
+@_run_async
 async def test_claim_without_transport_fails_open() -> None:
     hub = FakeDatagramHub()
     arbiter = _arbiter(hub, arbiter_id="open")
@@ -464,6 +485,7 @@ async def test_claim_without_transport_fails_open() -> None:
     assert result.fail_open
 
 
+@_run_async
 async def test_bind_failure_fails_open() -> None:
     hub = FakeDatagramHub()
 
@@ -488,6 +510,7 @@ async def test_bind_failure_fails_open() -> None:
         await arbiter.stop()
 
 
+@_run_async
 async def test_persistent_send_failure_backoffs_rebind() -> None:
     hub = FakeDatagramHub()
     bind_attempts = 0
@@ -519,6 +542,7 @@ async def test_persistent_send_failure_backoffs_rebind() -> None:
         await arbiter.stop()
 
 
+@_run_async
 async def test_stop_cancels_maintain_and_closes_transport() -> None:
     hub = FakeDatagramHub()
     arbiter = _arbiter(hub, arbiter_id="stop")

@@ -16,3 +16,7 @@ The runtime slice touches `satellite/sayso/config.py`, `satellite/sayso/launcher
 - Run the smallest relevant satellite tests after the protocol, config, and wake lifecycle changes. Cover digital silence and short buffers, known PCM, malformed and duplicate claims, ties and phrase matching, no peers, late wins and losses, socket failure and retry, and two arbiters on one fake network.
 - Exercise rejection, mute, audio continuity, no side effects on loss, and late stand-down before and after STT completion. Verify suppressed losses cannot feed wake-word negatives.
 - Run `scripts/check` and review the delta for scope and comment restrictions. Report the status of tablet/Pi LAN interoperability and real audio behavior without deploying.
+
+## GitHub satellite test compatibility
+
+PR #279 showed that the satellite CI job runs plain pytest without its asyncio plugin. Adapt the coroutine test entry points in `satellite/sayso/wake/test_wake_arbitration.py` to run through standard-library asyncio and preserve their assertions. Run that module with the satellite job's dependency set, rerun `scripts/check`, and verify the check on the updated PR.
