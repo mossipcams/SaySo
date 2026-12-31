@@ -98,6 +98,62 @@ if the wake is rejected. Its keys are:
 
 With the Koda check off, `koda_stream` detections run without a veto.
 
+### Wake word arbitration (opt-in, Kiosk-compatible)
+
+Wake word arbitration is **off by default** (`wake_word.arbitration: false`).
+Enable it when several voice satellites on one LAN might hear the same wake
+word. Each device compares claims using loudness over its own background noise.
+When claim packets are received, the strongest claim in the initial window
+starts the Home Assistant voice pipeline on that device. Quieter peers stay
+idle with no chime and no pipeline activity on the loser.
+
+The SaySo overlay reimplements the Kiosk Satellite wake arbitration wire
+protocol independently for interoperability. See the [Kiosk Satellite
+repository](https://github.com/jxlarrea/kiosk-satellite), its
+[`voice-satellite.md` documentation](https://github.com/jxlarrea/kiosk-satellite/blob/main/docs/voice-satellite.md),
+and its [LICENSE](https://github.com/jxlarrea/kiosk-satellite/blob/main/LICENSE).
+
+| Key | Default | Range | Purpose |
+| --- | --- | --- | --- |
+| `wake_word.arbitration` | `false` | boolean | Participate in LAN wake arbitration. |
+| `wake_word.arbitration_window_ms` | `400` | 100–500 | Duration of each decision window. Total watch is twice the configured window. |
+| `wake_word.arbitration_offset_db` | `0.0` | −30–30 | Added to the measured level on this device. Calibrate per device. |
+
+Peers exchange JSON claims on UDP port **2330**, with broadcast to
+`255.255.255.255` and unicast to addresses learned from periodic hello packets.
+Scores are relative loudness in dB over the local noise floor on processed 16 kHz
+PCM. A louder rival in the initial window suppresses the wake on this device
+before Home Assistant sees a pipeline start. After a local win, a rival that
+arrives in the **late** window (between one and two arbitration windows after
+this detection) can still stand down an in-flight voice turn while STT is active.
+Late stand-down stops once STT has completed on this device. In the late window,
+the same energy is a tie and the peer with the lexicographically smaller claim
+`id` wins, matching Kiosk. If bind or send fails, the overlay **fails open** for
+that wake and keeps trying the socket on a five-second retry interval. A local
+Koda check rejection after a win sends no retract on the wire. The other peer may
+already have yielded.
+
+Use the same Koda phrase on every participating device. Each device needs a
+compatible Koda model installed. Devices do not need an identical model file.
+Use the same arbitration window on every device when that simplifies setup.
+Calibrate `arbitration_offset_db` separately on each device from its own
+hardware and placement.
+
+On the SaySo reference satellite, add the three arbitration keys under the
+existing `wake_word` section in `/etc/sayso-satellite/config.yaml`:
+
+```yaml
+wake_word:
+  arbitration: true
+  arbitration_window_ms: 400
+  arbitration_offset_db: 0.0
+```
+
+On a Kiosk Satellite tablet, open **Wake Word → Wake Word Arbitration**, enable
+arbitration, and set the same wake phrase. All participants need a LAN segment
+that forwards UDP broadcast between clients. Access-point client isolation
+blocks peer discovery. [Kiosk Satellite](https://github.com/jxlarrea/kiosk-satellite).
+
 ### ReSpeaker XVF3800
 
 Set `audio.input_device` to the board's PipeWire source. The board's default

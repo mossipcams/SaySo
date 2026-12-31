@@ -384,3 +384,135 @@ def test_abandoned_wake_unducks_media(monkeypatch) -> None:
     satellite.duck.assert_called_once()
     watchdogs[0][1]()
     satellite.unduck.assert_called_once()
+
+
+def test_late_arbitration_loss_aborts_active_turn_before_stt(monkeypatch, caplog) -> None:
+    from unittest.mock import MagicMock
+
+    from satellite.sayso.wake.detection import Detection
+    from satellite.sayso.wake.hook import SaySoExternalWakeHook
+    from satellite.sayso.wake.test_handoff import _FakeArbiter, _feed_loud_pcm, _wait_arbitration
+
+    provider = MagicMock(available=True)
+    provider.predict_window.return_value = None
+    hook = SaySoExternalWakeHook(provider, arbiter=_FakeArbiter(late_won=False))
+    protocol = _install(monkeypatch, hook)
+    satellite = _satellite(_pipeline_active=False)
+    pipeline = SimpleNamespace(
+        _pipeline_active=False,
+        _tts_played=False,
+        _sayso_stt_done=False,
+        state=SimpleNamespace(muted=False),
+        _is_streaming_audio=False,
+        _emit=Mock(),
+        unduck=Mock(),
+        _sayso_run_requested=False,
+    )
+    satellite.pipeline = pipeline
+
+    def _wake(_phrase) -> None:
+        pipeline._pipeline_active = True
+
+    pipeline.wakeup = _wake
+    abort_calls: list[tuple[object, str]] = []
+
+    def _abort(token: object, reason: str) -> bool:
+        abort_calls.append((token, reason))
+        if getattr(satellite, "_sayso_wake_token", None) is not token:
+            return False
+        if pipeline._sayso_stt_done:
+            return False
+        pipeline._pipeline_active = False
+        satellite._sayso_wake_token = None
+        return True
+
+    satellite._sayso_abort_wake = _abort
+    hook.bind_satellite(lambda: satellite)
+    hook.start()
+    try:
+        state = SimpleNamespace(satellite=satellite)
+        _feed_loud_pcm(hook, state)
+        with caplog.at_level("INFO"):
+            hook._on_detection(
+                Detection(
+                    phrase="SaySo",
+                    confidence=0.9,
+                    timestamp=0.0,
+                    sample_index=hook._ring.end_index,
+                )
+            )
+            _wait_arbitration(hook)
+        assert abort_calls
+        assert pipeline._pipeline_active is False
+        lost_logs = [
+            r
+            for r in caplog.records
+            if r.message.startswith("Wake arbitration energy=") and "lost_late" in r.message
+        ]
+        assert lost_logs
+    finally:
+        hook.shutdown()
+
+
+def test_late_arbitration_loss_after_stt_does_not_abort(monkeypatch, caplog) -> None:
+    from unittest.mock import MagicMock
+
+    from satellite.sayso.wake.detection import Detection
+    from satellite.sayso.wake.hook import SaySoExternalWakeHook
+    from satellite.sayso.wake.test_handoff import _FakeArbiter, _feed_loud_pcm, _wait_arbitration
+
+    provider = MagicMock(available=True)
+    provider.predict_window.return_value = None
+    class _LateDelayedArbiter(_FakeArbiter):
+        async def wait_late(self, initial):
+            import asyncio
+
+            await asyncio.sleep(0.25)
+            return await super().wait_late(initial)
+
+    hook = SaySoExternalWakeHook(
+        provider, arbiter=_LateDelayedArbiter(late_won=False)
+    )
+    _install(monkeypatch, hook)
+    satellite = _satellite(_pipeline_active=False)
+    pipeline = SimpleNamespace(
+        _pipeline_active=False,
+        _tts_played=False,
+        _sayso_stt_done=False,
+        state=SimpleNamespace(muted=False),
+        _is_streaming_audio=False,
+    )
+    satellite.pipeline = pipeline
+
+    def _wake(_phrase) -> None:
+        pipeline._pipeline_active = True
+        pipeline._sayso_stt_done = True
+
+    pipeline.wakeup = _wake
+    satellite._sayso_abort_wake = Mock(return_value=False)
+    hook.bind_satellite(lambda: satellite)
+    hook.start()
+    try:
+        state = SimpleNamespace(satellite=satellite)
+        _feed_loud_pcm(hook, state)
+        with caplog.at_level("INFO"):
+            hook._on_detection(
+                Detection(
+                    phrase="SaySo",
+                    confidence=0.9,
+                    timestamp=0.0,
+                    sample_index=hook._ring.end_index,
+                )
+            )
+            _wait_arbitration(hook, timeout=8.0)
+        satellite._sayso_abort_wake.assert_not_called()
+        assert pipeline._pipeline_active is True
+        retained_logs = [
+            r
+            for r in caplog.records
+            if r.message.startswith("Wake arbitration energy=")
+            and "lost_late_stt_retained" in r.message
+        ]
+        assert len(retained_logs) == 1
+    finally:
+        hook.shutdown()

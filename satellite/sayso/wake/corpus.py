@@ -9,7 +9,7 @@ import uuid
 import wave
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable, Mapping
 
 import numpy as np
 
@@ -28,6 +28,7 @@ from .sessions import RecordingSession, read_session_pcm
 EVENTS_DIR = "events"
 LABELS = ("positive", "negative", "unsure")
 TRAIN_LABELS = frozenset({"positive", "negative"})
+ARBITRATION_SUPPRESSED_REASONS = frozenset({"arbitration_lost", "arbitration_late_lost"})
 
 
 def _utc_stamp() -> str:
@@ -46,6 +47,31 @@ def _safe_json_write(path: Path, payload: dict) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     tmp.replace(path)
+
+
+def arbitration_suppressed_reason(
+    record_dir: Path | None,
+    capture_id: str,
+    meta: Mapping[str, Any],
+) -> str | None:
+    stored = meta.get("suppressed_reason")
+    if isinstance(stored, str) and stored in ARBITRATION_SUPPRESSED_REASONS:
+        return stored
+    if not isinstance(record_dir, Path):
+        return None
+    outcome_path = record_dir.parent.parent / "outcomes" / f"{capture_id}.wake.json"
+    try:
+        payload = json.loads(outcome_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, Mapping):
+        return None
+    if payload.get("accepted") is not False or payload.get("suppressed") is not True:
+        return None
+    reason = payload.get("reason")
+    if isinstance(reason, str) and reason in ARBITRATION_SUPPRESSED_REASONS:
+        return reason
+    return None
 
 
 def _read_window_samples(window_path: Path) -> np.ndarray:
@@ -103,6 +129,8 @@ class CandidateEvent:
     mine_threshold: float
     fired: bool
     record_dir: Path
+    suppressed_reason: str | None = None
+    labeled_utc: str | None = None
 
     @property
     def capture_id(self) -> str:
@@ -117,6 +145,8 @@ class CandidateEvent:
             "sampling_reason": self.sampling_reason,
             "label": self.label,
             "fired": self.fired,
+            "suppressed_reason": self.suppressed_reason,
+            "labeled_utc": self.labeled_utc,
             "_record_dir": self.record_dir,
             "_wav": self.record_dir / "window.wav",
             "_json": self.record_dir / "record.json",
@@ -152,6 +182,8 @@ def _parse_event(record_dir: Path) -> CandidateEvent | None:
         mine_threshold=float(meta.get("mine_threshold") or 0.0),
         fired=bool(meta.get("fired")),
         record_dir=record_dir,
+        suppressed_reason=arbitration_suppressed_reason(record_dir, event_id, meta),
+        labeled_utc=str(meta.get("labeled_utc")) if meta.get("labeled_utc") else None,
     )
 
 
@@ -170,7 +202,12 @@ def load_events(corpus_root: Path) -> list[CandidateEvent]:
 
 
 def load_labeled_train_events(corpus_root: Path) -> list[CandidateEvent]:
-    return [event for event in load_events(corpus_root) if event.label in TRAIN_LABELS]
+    return [
+        event
+        for event in load_events(corpus_root)
+        if event.label in TRAIN_LABELS
+        and not (event.suppressed_reason and not event.labeled_utc)
+    ]
 
 
 def set_event_label(corpus_root: Path, event_id: str, label: str) -> CandidateEvent:
@@ -208,6 +245,11 @@ def import_spool_record(
     if dest.exists():
         shutil.rmtree(dest)
     shutil.copytree(record_dir, dest)
+    suppression_reason = arbitration_suppressed_reason(record_dir, event_id, meta)
+    if suppression_reason is not None:
+        dest_meta = json.loads((dest / "record.json").read_text(encoding="utf-8"))
+        dest_meta["suppressed_reason"] = suppression_reason
+        _safe_json_write(dest / "record.json", dest_meta)
 
     if verifier_score is None and provider is not None:
         verifier_score = score_window_verifier(provider, dest / "window.wav")
