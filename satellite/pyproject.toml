@@ -7,10 +7,10 @@ name = "sayso-satellite"
 version = "0.1.0"
 description = "SaySo overlay for OHF-Voice/linux-voice-assistant"
 readme = "README.md"
-requires-python = ">=3.12,<3.15"
+requires-python = ">=3.15,<3.16"
 dependencies = [
     "linux-voice-assistant",
-    "livekit-wakeword==2.1.4",
+    "livekit-wakeword==2.2.0",
     "numpy>=2,<3",
     "onnxruntime==1.32.0",
     "python-mpv>=1,<2",
