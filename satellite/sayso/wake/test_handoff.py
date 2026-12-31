@@ -396,3 +396,368 @@ def test_detection_delivered_after_queue_lag_keeps_command_onset() -> None:
     assert np.array_equal(
         np.frombuffer(result.pcm, dtype="<i2"), ramp[window_end - lookback : total]
     )
+
+
+class _FakeArbiter:
+    window_ms = 100
+
+    def __init__(
+        self,
+        *,
+        initial_won: bool = True,
+        late_won: bool = True,
+        on_claim=None,
+        late_rival_energy: float | None = None,
+    ) -> None:
+        self._initial_won = initial_won
+        self._late_won = late_won
+        self._on_claim = on_claim
+        self._late_rival_energy = late_rival_energy
+
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+    async def claim(self, phrase: str, energy: float):
+        from satellite.sayso.wake.arbitration import BIND_HOST, PORT, Claim, Result, round_tenth
+
+        if self._on_claim is not None:
+            self._on_claim()
+        own = Claim(
+            id="local",
+            nonce=1,
+            phrase="sayso",
+            energy=round_tenth(energy),
+            address=(BIND_HOST, PORT),
+            received_at=0.0,
+        )
+        if not self._initial_won:
+            rival = Claim(
+                id="peer",
+                nonce=2,
+                phrase="sayso",
+                energy=round_tenth(energy + 1.0),
+                address=("10.0.0.2", PORT),
+                received_at=0.001,
+            )
+            return Result(won=False, claim=own, rival=rival, rivals=(rival,))
+        return Result(won=True, claim=own, rivals=())
+
+    async def wait_late(self, initial):
+        from satellite.sayso.wake.arbitration import PORT, Claim, Result, round_tenth
+
+        own = initial.claim
+        if not self._late_won:
+            rival_energy = (
+                self._late_rival_energy
+                if self._late_rival_energy is not None
+                else own.energy + 1.0
+            )
+            rival = Claim(
+                id="peer-late",
+                nonce=3,
+                phrase="sayso",
+                energy=round_tenth(rival_energy),
+                address=("10.0.0.3", PORT),
+                received_at=0.2,
+            )
+            return Result(won=False, claim=own, rival=rival, rivals=(rival,))
+        return Result(won=True, claim=own, rivals=())
+
+
+def _arb_hook(arbiter: _FakeArbiter, miner=None) -> SaySoExternalWakeHook:
+    provider = MagicMock(available=True)
+    provider.predict_window.return_value = None
+    return SaySoExternalWakeHook(
+        provider,
+        preroll_ms=1000,
+        wake_skip_ms=500,
+        miner=miner,
+        arbiter=arbiter,
+    )
+
+
+def _feed_loud_pcm(hook: SaySoExternalWakeHook, state: SimpleNamespace, samples: int = 48000) -> None:
+    step = 3200
+    audio = np.full(samples, 1200, dtype="<i2")
+    for offset in range(0, samples, step):
+        hook.feed_pcm(state, audio[offset : offset + step].tobytes())
+
+
+def _arb_satellite() -> _RecordingSatellite:
+    sat = _RecordingSatellite()
+    sat._pipeline_active = False
+    sat.state = SimpleNamespace(muted=False)
+    base_wakeup = sat.wakeup
+
+    def _wakeup(wake_word) -> None:
+        base_wakeup(wake_word)
+        sat._pipeline_active = True
+
+    sat.wakeup = _wakeup
+    return sat
+
+
+def _wait_arbitration(hook: SaySoExternalWakeHook, timeout: float = 5.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if hook._pending is None and not hook._resolver_tasks:
+            if hook._arbiter is None:
+                break
+            time.sleep(0.15)
+            break
+        time.sleep(0.01)
+
+
+def test_arbitration_early_loss_rearms_without_wakeup() -> None:
+    miner = MagicMock()
+    miner.latest_detection_capture_id = "cap-1"
+    arbiter = _FakeArbiter(initial_won=False)
+    hook = _arb_hook(arbiter, miner=miner)
+    satellite = _arb_satellite()
+    state = SimpleNamespace(satellite=satellite)
+    hook.bind_satellite(lambda: satellite)
+    hook.start()
+    try:
+        _feed_loud_pcm(hook, state)
+        hook._on_detection(_detection(hook._ring.end_index))
+        _wait_arbitration(hook)
+        assert satellite.wakeups == []
+        miner.publish_wake_outcome.assert_called_with(
+            "cap-1", accepted=False, suppressed=True, reason="arbitration_lost"
+        )
+    finally:
+        hook.shutdown()
+
+
+def test_arbitration_early_loss_avoids_pipeline_side_effects() -> None:
+    arbiter = _FakeArbiter(initial_won=False)
+    hook = _arb_hook(arbiter)
+    pipeline = MagicMock()
+    pipeline._pipeline_active = False
+    pipeline._tts_played = False
+    pipeline.state = SimpleNamespace(muted=False)
+    satellite = SimpleNamespace(
+        pipeline=pipeline,
+        state=SimpleNamespace(muted=False),
+        duck=MagicMock(),
+        handle_audio=MagicMock(),
+    )
+    state = SimpleNamespace(satellite=satellite)
+    hook.bind_satellite(lambda: satellite)
+    hook.start()
+    try:
+        _feed_loud_pcm(hook, state)
+        hook._on_detection(_detection(hook._ring.end_index))
+        _wait_arbitration(hook)
+        pipeline.wakeup.assert_not_called()
+        satellite.duck.assert_not_called()
+        satellite.handle_audio.assert_not_called()
+    finally:
+        hook.shutdown()
+
+
+def test_arbitration_win_wakes_after_claim(caplog) -> None:
+    arbiter = _FakeArbiter()
+    hook = _arb_hook(arbiter)
+    satellite = _arb_satellite()
+    state = SimpleNamespace(satellite=satellite)
+    hook.bind_satellite(lambda: satellite)
+    hook.start()
+    try:
+        _feed_loud_pcm(hook, state)
+        with caplog.at_level("INFO"):
+            hook._on_detection(_detection(hook._ring.end_index))
+            _wait_arbitration(hook)
+        assert len(satellite.wakeups) == 1
+        decision_logs = [
+            r for r in caplog.records if r.message.startswith("Wake arbitration energy=")
+        ]
+        assert len(decision_logs) == 1
+        assert "result=won" in decision_logs[0].message
+    finally:
+        hook.shutdown()
+
+
+def test_arbitration_mute_during_wait_blocks_wakeup(caplog) -> None:
+    satellite_holder: list[_RecordingSatellite] = []
+
+    def on_claim() -> None:
+        satellite_holder[0].state.muted = True
+
+    arbiter = _FakeArbiter(on_claim=on_claim)
+    hook = _arb_hook(arbiter)
+    satellite = _arb_satellite()
+    satellite_holder.append(satellite)
+    state = SimpleNamespace(satellite=satellite)
+    hook.bind_satellite(lambda: satellite)
+    hook.start()
+    try:
+        _feed_loud_pcm(hook, state)
+        with caplog.at_level("INFO"):
+            hook._on_detection(_detection(hook._ring.end_index))
+            _wait_arbitration(hook)
+        assert satellite.wakeups == []
+        decision_logs = [
+            r for r in caplog.records if r.message.startswith("Wake arbitration energy=")
+        ]
+        assert len(decision_logs) == 1
+        assert "pipeline_active_or_unbound" in decision_logs[0].message
+    finally:
+        hook.shutdown()
+
+
+def test_arbitration_short_audio_fail_open_logs_once(caplog) -> None:
+    arbiter = _FakeArbiter()
+    hook = _arb_hook(arbiter)
+    satellite = _arb_satellite()
+    state = SimpleNamespace(satellite=satellite)
+    hook.bind_satellite(lambda: satellite)
+    hook.start()
+    try:
+        hook.feed_pcm(state, np.zeros(160, dtype="<i2").tobytes())
+        with caplog.at_level("INFO"):
+            hook._on_detection(_detection(hook._ring.end_index))
+            _wait_arbitration(hook)
+        assert len(satellite.wakeups) == 1
+        decision_logs = [
+            r for r in caplog.records if r.message.startswith("Wake arbitration energy=")
+        ]
+        assert len(decision_logs) == 1
+        assert "fail_open" in decision_logs[0].message
+        assert "unavailable" in decision_logs[0].message
+    finally:
+        hook.shutdown()
+
+
+class _SlowClaimArbiter(_FakeArbiter):
+    async def claim(self, phrase: str, energy: float):
+        import asyncio
+
+        await asyncio.sleep(0.35)
+        return await super().claim(phrase, energy)
+
+
+def test_arbitration_stt_continuity_across_held_claim() -> None:
+    import time
+
+    arbiter = _SlowClaimArbiter()
+    hook = _arb_hook(arbiter)
+    satellite = _arb_satellite()
+    satellite._is_streaming_audio = False
+    state = SimpleNamespace(satellite=satellite)
+    hook.bind_satellite(lambda: satellite)
+    hook.start()
+    try:
+        chunk = 512
+        pre = np.arange(0, 24000, dtype="<i2")
+        for offset in range(0, pre.size, chunk):
+            hook.feed_pcm(state, pre[offset : offset + chunk].tobytes())
+        detection_index = hook._ring.end_index
+        hook._on_detection(_detection(detection_index))
+        hold = np.arange(24000, 32000, dtype="<i2")
+        hold_offset = 0
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if hook._pending is not None and hold_offset < hold.size:
+                hook.feed_pcm(
+                    state, hold[hold_offset : hold_offset + chunk].tobytes()
+                )
+                hold_offset += chunk
+            if (
+                hook._pending is None
+                and not hook._resolver_tasks
+                and satellite.wakeups
+            ):
+                break
+            time.sleep(0.01)
+        _wait_arbitration(hook)
+        assert hold_offset >= hold.size
+        assert len(satellite.wakeups) == 1
+        assert satellite.delivered().size == 0
+        satellite._is_streaming_audio = True
+        before_flush_end = hook._ring.end_index
+        hook.flush_preroll(satellite)
+        flushed = satellite.delivered().size
+        post = np.arange(32000, 36000, dtype="<i2")
+        for offset in range(0, post.size, chunk):
+            hook.feed_pcm(state, post[offset : offset + chunk].tobytes())
+        lookback = hook._wake_skip_ms * SAMPLE_RATE // 1000
+        expected_flush_end = before_flush_end
+        expected = np.arange(detection_index - lookback, 36000, dtype="<i2")
+        delivered = satellite.delivered()
+        assert flushed == expected_flush_end - (detection_index - lookback)
+        assert delivered.size == expected.size
+        np.testing.assert_array_equal(delivered, expected)
+        assert np.array_equal(np.diff(delivered), np.ones(delivered.size - 1, dtype="<i2"))
+    finally:
+        hook.shutdown()
+
+
+def test_bind_failing_wake_arbiter_still_wakes_and_logs_fail_open(caplog) -> None:
+    import time
+
+    from satellite.sayso.wake.arbitration import WakeArbiter
+
+    async def broken_factory(host, port, on_datagram, on_error):
+        raise OSError("bind refused")
+
+    arbiter = WakeArbiter(
+        window_ms=100,
+        transport_factory=broken_factory,
+        hello_interval_seconds=3600.0,
+        rebind_retry_seconds=3600.0,
+    )
+    hook = _arb_hook(arbiter)
+    satellite = _arb_satellite()
+    satellite._is_streaming_audio = False
+    state = SimpleNamespace(satellite=satellite)
+    hook.bind_satellite(lambda: satellite)
+    hook.start()
+    try:
+        time.sleep(0.15)
+        assert arbiter.fail_open
+        assert not arbiter.bound
+        _feed_loud_pcm(hook, state)
+        assert satellite.delivered().size == 0
+        with caplog.at_level("INFO"):
+            hook._on_detection(_detection(hook._ring.end_index))
+            _wait_arbitration(hook, timeout=8.0)
+        assert len(satellite.wakeups) == 1
+        assert satellite.delivered().size == 0
+        logs = [
+            r for r in caplog.records if r.message.startswith("Wake arbitration energy=")
+        ]
+        assert len(logs) == 1
+        assert logs[0].message.endswith("fail_open")
+        assert "result=won" not in logs[0].message
+    finally:
+        hook.shutdown()
+
+
+def test_arbitration_pending_ignores_competing_detection() -> None:
+    miner = MagicMock()
+    miner.latest_detection_capture_id = "cap-2"
+    arbiter = _SlowClaimArbiter()
+    hook = _arb_hook(arbiter, miner=miner)
+    satellite = _arb_satellite()
+    state = SimpleNamespace(satellite=satellite)
+    hook.bind_satellite(lambda: satellite)
+    hook.start()
+    try:
+        _feed_loud_pcm(hook, state)
+        hook._on_detection(_detection(hook._ring.end_index))
+        assert hook._pending is not None
+        miner.latest_detection_capture_id = "cap-3"
+        hook._on_detection(_detection(hook._ring.end_index))
+        miner.publish_wake_outcome.assert_called_with(
+            "cap-3", accepted=False, suppressed=True, reason="arbitration_pending"
+        )
+        _wait_arbitration(hook)
+        assert len(satellite.wakeups) == 1
+    finally:
+        hook.shutdown()

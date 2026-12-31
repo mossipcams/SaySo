@@ -660,3 +660,113 @@ def test_replace_living2_omits_seed(tmp_path: Path) -> None:
     assert any(row.get("origin") == "trusted_seed" for row in rows)
     rows = wake_train.ingest_sources(paths["spool"], None)
     assert not any(row.get("origin") == "trusted_seed" for row in rows)
+
+
+def _write_wake_outcome(root: Path, capture_id: str, *, reason: str) -> None:
+    outcome_dir = root / "outcomes"
+    outcome_dir.mkdir(parents=True, exist_ok=True)
+    (outcome_dir / f"{capture_id}.wake.json").write_text(
+        json.dumps(
+            {
+                "capture_id": capture_id,
+                "kind": "wake",
+                "accepted": False,
+                "suppressed": True,
+                "reason": reason,
+                "ha_run_id": None,
+                "published_utc": "2026-01-01T00:00:00Z",
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("reason", ["arbitration_lost", "arbitration_late_lost"])
+def test_spool_arbitration_suppressed_never_becomes_weak_negative(tmp_path: Path, reason: str) -> None:
+    paths = _fixture_paths(tmp_path)
+    _write_record(paths["spool"], "plain_capture", peak=2000)
+    _write_wake_outcome(paths["spool"], "plain_capture", reason="muted")
+    _write_wake_outcome(paths["spool"], str(paths["capture_id"]), reason=reason)
+    rows = wake_train.ingest_sources(paths["spool"], None)
+    examples, audit = wake_train.label_records(rows, wake_train.StubTeacher())
+    assert {ex.source_id for ex in examples} == {"plain_capture"}
+    assert audit["suppressed"] == 1
+    assert audit["weak_negative"] == 1
+
+
+def test_preassigned_nonmanual_negative_does_not_bypass_suppression(tmp_path: Path) -> None:
+    paths = _fixture_paths(tmp_path)
+    record_meta_path = paths["spool"] / "records" / str(paths["capture_id"]) / "record.json"
+    record_meta = json.loads(record_meta_path.read_text())
+    record_meta["label"] = "negative"
+    record_meta_path.write_text(json.dumps(record_meta, indent=2), encoding="utf-8")
+    _write_wake_outcome(paths["spool"], str(paths["capture_id"]), reason="arbitration_lost")
+    rows = wake_train.ingest_sources(paths["spool"], None)
+    examples, audit = wake_train.label_records(rows, wake_train.StubTeacher())
+    assert examples == []
+    assert audit["suppressed"] == 1
+    record_meta["labeled_utc"] = "2026-01-01T00:00:00Z"
+    record_meta_path.write_text(json.dumps(record_meta, indent=2), encoding="utf-8")
+    examples, audit = wake_train.label_records(
+        wake_train.ingest_sources(paths["spool"], None), wake_train.StubTeacher()
+    )
+    assert {ex.source_id for ex in examples} == {str(paths["capture_id"])}
+    assert audit["suppressed"] == 0
+
+
+def test_corpus_import_then_ingest_excludes_suppressed_nonmanual(tmp_path: Path) -> None:
+    from satellite.sayso.wake.corpus import import_spool_record, set_event_label
+
+    spool = tmp_path / "spool"
+    corpus = tmp_path / "corpus"
+    _write_record(spool, "sup_evt", peak=2000)
+    _write_record(spool, "ok_evt", peak=2000)
+    _write_wake_outcome(spool, "sup_evt", reason="arbitration_lost")
+    for event_id in ("sup_evt", "ok_evt"):
+        record_meta_path = spool / "records" / event_id / "record.json"
+        record_meta = json.loads(record_meta_path.read_text())
+        record_meta["session_id"] = "train_session"
+        record_meta_path.write_text(json.dumps(record_meta, indent=2), encoding="utf-8")
+    corpus.mkdir(parents=True, exist_ok=True)
+    (corpus / "corpus_splits.json").write_text(
+        json.dumps({"version": 1, "seed": 1, "assignments": {"train_session": "train"}}),
+        encoding="utf-8",
+    )
+    import_spool_record(spool / "records" / "sup_evt", corpus)
+    import_spool_record(spool / "records" / "ok_evt", corpus)
+    for event_id, label in (("sup_evt", "negative"), ("ok_evt", "negative")):
+        meta_path = corpus / "events" / event_id / "record.json"
+        meta = json.loads(meta_path.read_text())
+        meta["label"] = label
+        meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    rows = wake_train.ingest_corpus_rows(corpus, seed=1)
+    assert {row["capture_id"] for row in rows} == {"ok_evt"}
+    set_event_label(corpus, "sup_evt", "negative")
+    rows = wake_train.ingest_corpus_rows(corpus, seed=1)
+    assert {row["capture_id"] for row in rows} == {"sup_evt", "ok_evt"}
+
+
+def test_older_corpus_record_with_corpus_outcome_sidecar_excluded(tmp_path: Path) -> None:
+    from satellite.sayso.wake.corpus import import_spool_record
+
+    spool = tmp_path / "spool"
+    corpus = tmp_path / "corpus"
+    _write_record(spool, "old_evt", peak=2000)
+    record_meta_path = spool / "records" / "old_evt" / "record.json"
+    record_meta = json.loads(record_meta_path.read_text())
+    record_meta["session_id"] = "train_session"
+    record_meta_path.write_text(json.dumps(record_meta, indent=2), encoding="utf-8")
+    corpus.mkdir(parents=True, exist_ok=True)
+    (corpus / "corpus_splits.json").write_text(
+        json.dumps({"version": 1, "seed": 1, "assignments": {"train_session": "train"}}),
+        encoding="utf-8",
+    )
+    import_spool_record(spool / "records" / "old_evt", corpus)
+    meta_path = corpus / "events" / "old_evt" / "record.json"
+    meta = json.loads(meta_path.read_text())
+    meta["label"] = "negative"
+    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_wake_outcome(corpus, "old_evt", reason="arbitration_late_lost")
+    rows = wake_train.ingest_corpus_rows(corpus, seed=1)
+    assert rows == []

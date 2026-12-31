@@ -418,6 +418,12 @@ def ingest_sources(
     return rows
 
 
+def _is_suppressed_nonmanual(record_dir: Any, capture_id: str, meta: Mapping[str, Any]) -> bool:
+    from sayso.wake.corpus import arbitration_suppressed_reason
+
+    return arbitration_suppressed_reason(record_dir, capture_id, meta) is not None and not meta.get("labeled_utc")
+
+
 def ingest_corpus_rows(
     corpus_root: Path,
     *,
@@ -431,7 +437,11 @@ def ingest_corpus_rows(
         seed=seed,
         holdout_session_ids=holdout_session_ids,
     )
-    examples = derive_training_examples(load_events(corpus_root), session_splits)
+    examples = [
+        example
+        for example in derive_training_examples(load_events(corpus_root), session_splits)
+        if not _is_suppressed_nonmanual(example.meta.get("_record_dir"), example.source_id, example.meta)
+    ]
     rows: list[dict[str, Any]] = []
     for example in examples:
         row = dict(example.meta)
@@ -454,7 +464,11 @@ def corpus_examples_for_snapshot(corpus_root: Path, *, seed: int) -> tuple[list[
     from sayso.wake.corpus import load_events
 
     session_splits = ensure_session_splits(corpus_root, seed=seed)
-    examples = derive_training_examples(load_events(corpus_root), session_splits)
+    examples = [
+        example
+        for example in derive_training_examples(load_events(corpus_root), session_splits)
+        if not _is_suppressed_nonmanual(example.meta.get("_record_dir"), example.source_id, example.meta)
+    ]
     return examples, session_splits
 
 
@@ -470,12 +484,16 @@ def label_records(
         "trusted": 0,
         "weak_negative": 0,
         "automatic_positive": 0,
+        "suppressed": 0,
     }
     for row in rows:
         wav = row.get("_wav")
         if not isinstance(wav, Path) or not wav.is_file():
             continue
         capture_id = str(row.get("capture_id") or wav.stem)
+        if _is_suppressed_nonmanual(row.get("_record_dir"), capture_id, row):
+            audit["suppressed"] += 1
+            continue
         manual = row.get("label")
         if manual in TRUSTED_LABELS and row.get("origin") == "trusted_seed":
             examples.append(

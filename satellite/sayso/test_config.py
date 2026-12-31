@@ -422,6 +422,125 @@ def test_validate_config_rejects_negative_mine_detection_context(tmp_path: Path)
         validate_config(cfg, check_port_bind=False)
 
 
+def test_wake_arbitration_defaults_are_off(tmp_path: Path) -> None:
+    sound = Path(__file__).parents[1] / "sounds" / "wake.wav"
+    model = tmp_path / "wake.onnx"
+    model.write_bytes(b"onnx")
+    cfg = AppConfig(
+        satellite=SatelliteCfg(
+            name="Living Room",
+            device_name="sayso-living-room",
+            area="Living Room",
+        ),
+        home_assistant=HomeAssistantCfg(port=6053),
+        audio=AudioCfg(
+            input_device="mic",
+            output_device="pulse/speaker",
+            sample_rate=16000,
+            channels=1,
+            noise_suppression=0,
+            auto_gain=0,
+        ),
+        wake_word=WakeWordCfg(
+            provider="livekit",
+            phrase="SaySo",
+            model=model,
+            threshold=0.5,
+            refractory_seconds=2.0,
+            preroll_ms=500,
+            post_tts_cooldown_ms=500,
+        ),
+        sounds=SoundsCfg(wake=sound, failure=sound, unavailable=sound),
+        secrets={},
+    )
+
+    assert cfg.wake_word.arbitration is False
+    assert cfg.wake_word.arbitration_window_ms == 400
+    assert cfg.wake_word.arbitration_offset_db == 0.0
+    validate_config(cfg, check_port_bind=False)
+
+
+def test_validate_config_rejects_arbitration_window_out_of_range(tmp_path: Path) -> None:
+    sound = Path(__file__).parents[1] / "sounds" / "wake.wav"
+    model = tmp_path / "wake.onnx"
+    model.write_bytes(b"onnx")
+
+    def cfg_with(window_ms: int) -> AppConfig:
+        return AppConfig(
+            satellite=SatelliteCfg(
+                name="Living Room",
+                device_name="sayso-living-room",
+                area="Living Room",
+            ),
+            home_assistant=HomeAssistantCfg(port=6053),
+            audio=AudioCfg(
+                input_device="mic",
+                output_device="pulse/speaker",
+                sample_rate=16000,
+                channels=1,
+                noise_suppression=0,
+                auto_gain=0,
+            ),
+            wake_word=WakeWordCfg(
+                provider="livekit",
+                phrase="SaySo",
+                model=model,
+                threshold=0.5,
+                refractory_seconds=2.0,
+                preroll_ms=500,
+                post_tts_cooldown_ms=500,
+                arbitration=True,
+                arbitration_window_ms=window_ms,
+            ),
+            sounds=SoundsCfg(wake=sound, failure=sound, unavailable=sound),
+            secrets={},
+        )
+
+    with pytest.raises(ValueError, match="arbitration_window_ms"):
+        validate_config(cfg_with(50), check_port_bind=False)
+    with pytest.raises(ValueError, match="arbitration_window_ms"):
+        validate_config(cfg_with(600), check_port_bind=False)
+    validate_config(cfg_with(100), check_port_bind=False)
+    validate_config(cfg_with(500), check_port_bind=False)
+
+
+def test_validate_config_rejects_non_finite_arbitration_offset(tmp_path: Path) -> None:
+    sound = Path(__file__).parents[1] / "sounds" / "wake.wav"
+    model = tmp_path / "wake.onnx"
+    model.write_bytes(b"onnx")
+    cfg = AppConfig(
+        satellite=SatelliteCfg(
+            name="Living Room",
+            device_name="sayso-living-room",
+            area="Living Room",
+        ),
+        home_assistant=HomeAssistantCfg(port=6053),
+        audio=AudioCfg(
+            input_device="mic",
+            output_device="pulse/speaker",
+            sample_rate=16000,
+            channels=1,
+            noise_suppression=0,
+            auto_gain=0,
+        ),
+        wake_word=WakeWordCfg(
+            provider="livekit",
+            phrase="SaySo",
+            model=model,
+            threshold=0.5,
+            refractory_seconds=2.0,
+            preroll_ms=500,
+            post_tts_cooldown_ms=500,
+            arbitration_offset_db=float("nan"),
+        ),
+        sounds=SoundsCfg(wake=sound, failure=sound, unavailable=sound),
+        secrets={},
+    )
+
+    with pytest.raises(ValueError, match="arbitration_offset_db"):
+        validate_config(cfg, check_port_bind=False)
+
+
 def test_validate_config_rejects_unknown_wake_provider(tmp_path: Path) -> None:
     sound = Path(__file__).parents[1] / "sounds" / "wake.wav"
     model = tmp_path / "wake.onnx"

@@ -189,6 +189,25 @@ silence that alarm during a voice turn and stop it when Home Assistant's
 transcript matches a fixed word list. That match is not language understanding
 and does not run a Home Assistant action.
 
+When `wake_word.arbitration` is enabled (it is off by default), the reference
+satellite opens an **optional satellite-to-peer metadata channel** on the local
+LAN at UDP port 2330. Co-located voice satellites (for example this overlay and
+Kiosk Satellite tablets) exchange small JSON datagrams that advertise peer
+identifiers, the normalized wake phrase under contention, and each peer’s
+relative loudness score for that phrase. Hello packets carry peer ids only. Claim
+packets add a nonce, phrase, and energy. The channel is unauthenticated. Any host
+on the LAN that can reach the port may inject or spoof metadata and can cause a
+satellite to yield a wake word. That boundary is limited to the LAN. Home
+Assistant stays outside it.
+
+Home Assistant keeps full ownership of voice pipeline execution, STT, the
+conversation agent, and device actions. Arbitration datagrams do not enter the
+Home Assistant voice path. An initial loss on the satellite suppresses the wake
+before any pipeline starts. After an initial win, a qualifying late claim can
+cancel that turn only before STT finishes. Socket loss or send
+failure is handled on the satellite edge and fails open so the local wake can
+still proceed while the socket retries.
+
 Wake detection runs locally on processed PCM. By default it does not retain
 audio. When `wake_word.mine_dir` is set, the satellite may retain bounded,
 opt-in scored windows plus short ring context for offline transfer; capture ids
@@ -322,6 +341,10 @@ definition of runtime tool support.
     pipeline run and never regenerated for a later stage.
 15. Tracing is best-effort: a tracing or persistence failure never fails a voice
     interaction.
+16. Optional wake arbitration uses a best-effort, unauthenticated LAN UDP peer
+    channel for peer ids, wake phrase, and relative loudness metadata only. Home
+    Assistant remains authoritative for pipeline execution and never consumes
+    arbitration datagrams.
 
 Update this document only when component ownership, runtime communication, trust
 boundaries, or an architectural invariant changes. Releases, implementation

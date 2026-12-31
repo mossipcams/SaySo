@@ -166,7 +166,16 @@ def main() -> None:
         cfg.wake_word.preroll_ms,
         getattr(cfg.wake_word, "mine_detection_pre_context_ms", 0),
     )
-    ring_capacity = wake_ring_capacity(ring_pre_ms)
+    arbiter = None
+    arbitration_window_ms = int(getattr(cfg.wake_word, "arbitration_window_ms", 400) or 400)
+    if getattr(cfg.wake_word, "arbitration", False):
+        from .wake.arbitration import WakeArbiter
+
+        arbiter = WakeArbiter(window_ms=arbitration_window_ms)
+    ring_capacity = wake_ring_capacity(
+        ring_pre_ms,
+        arbitration_window_ms=arbitration_window_ms if arbiter is not None else 0,
+    )
 
     koda_check = None
     if getattr(cfg.wake_word, "koda_check", None) is not None:
@@ -195,6 +204,8 @@ def main() -> None:
         capture_ring=WakeCaptureRing(ring_capacity),
         miner=miner,
         koda_check=koda_check,
+        arbiter=arbiter,
+        arbitration_offset_db=getattr(cfg.wake_word, "arbitration_offset_db", 0.0),
     )
 
     raw_ring = None

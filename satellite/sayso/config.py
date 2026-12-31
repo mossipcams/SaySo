@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import socket
 from dataclasses import dataclass
 from pathlib import Path
@@ -80,6 +81,9 @@ class WakeWordCfg:
     koda_check_peak_hops: int = 4
     koda_check_labial: float | None = None
     koda_check_quiet_db: float = -60.0
+    arbitration: bool = False
+    arbitration_window_ms: int = 400
+    arbitration_offset_db: float = 0.0
 
     def __post_init__(self) -> None:
         if self.mine_detection_pre_context_ms is None:
@@ -258,6 +262,11 @@ def load_config(path: Path = CONFIG_PATH) -> AppConfig:
         koda_check_quiet_db=float(
             raw.get("wake_word", {}).get("koda_check_quiet_db", -60.0)
         ),
+        arbitration=raw.get("wake_word", {}).get("arbitration", False),
+        arbitration_window_ms=raw.get("wake_word", {}).get(
+            "arbitration_window_ms", WakeWordCfg.arbitration_window_ms
+        ),
+        arbitration_offset_db=raw.get("wake_word", {}).get("arbitration_offset_db", 0.0),
     )
     sounds = SoundsCfg(
         wake=Path(_req(raw, "sounds", "wake")),
@@ -331,11 +340,24 @@ def validate_config(cfg: AppConfig, check_port_bind: bool = True) -> None:
         errors.append("wake_word.preroll_ms must be >= 0")
     if cfg.wake_word.wake_skip_ms < 0:
         errors.append("wake_word.wake_skip_ms must be >= 0")
+    if not isinstance(cfg.wake_word.arbitration, bool):
+        errors.append("wake_word.arbitration must be a boolean")
+    if type(cfg.wake_word.arbitration_window_ms) is not int or not (
+        100 <= cfg.wake_word.arbitration_window_ms <= 500
+    ):
+        errors.append("wake_word.arbitration_window_ms must be an integer from 100 through 500")
+    if (
+        isinstance(cfg.wake_word.arbitration_offset_db, bool)
+        or not isinstance(cfg.wake_word.arbitration_offset_db, (int, float))
+        or not math.isfinite(cfg.wake_word.arbitration_offset_db)
+        or not -30 <= cfg.wake_word.arbitration_offset_db <= 30
+    ):
+        errors.append("wake_word.arbitration_offset_db must be from -30 to 30")
     if not (0.0 < cfg.wake_word.mine_threshold < 1.0):
         errors.append("wake_word.mine_threshold must be between 0 and 1 exclusive")
-    if cfg.wake_word.mine_detection_pre_context_ms < 0:
+    if cfg.wake_word.mine_detection_pre_context_ms is not None and cfg.wake_word.mine_detection_pre_context_ms < 0:
         errors.append("wake_word.mine_detection_pre_context_ms must be >= 0")
-    if cfg.wake_word.mine_detection_post_context_ms < 0:
+    if cfg.wake_word.mine_detection_post_context_ms is not None and cfg.wake_word.mine_detection_post_context_ms < 0:
         errors.append("wake_word.mine_detection_post_context_ms must be >= 0")
     if cfg.wake_word.verifier_threshold is not None and not (
         0.0 < cfg.wake_word.verifier_threshold < 1.0

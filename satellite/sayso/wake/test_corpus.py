@@ -12,6 +12,7 @@ from satellite.sayso.wake.corpus import (
     TRAIN_LABELS,
     import_spool_record,
     load_events,
+    load_labeled_train_events,
     set_event_label,
 )
 from satellite.sayso.wake.eval import write_synthetic_wav
@@ -127,3 +128,74 @@ def test_verifier_score_left_null_without_provider(tmp_path: Path) -> None:
     )
     event = import_spool_record(record_dir, corpus)
     assert event.verifier_score is None
+
+
+def _write_wake_outcome(spool: Path, capture_id: str, *, reason: str, accepted: bool = False, suppressed: bool = True) -> None:
+    outcome_dir = spool / "outcomes"
+    outcome_dir.mkdir(parents=True, exist_ok=True)
+    (outcome_dir / f"{capture_id}.wake.json").write_text(
+        json.dumps(
+            {
+                "capture_id": capture_id,
+                "kind": "wake",
+                "accepted": accepted,
+                "suppressed": suppressed,
+                "reason": reason,
+                "ha_run_id": None,
+                "published_utc": "2026-01-01T00:00:00Z",
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("reason", ["arbitration_lost", "arbitration_late_lost"])
+def test_import_stamps_arbitration_suppressed_outcome(tmp_path: Path, reason: str) -> None:
+    spool = tmp_path / "spool"
+    corpus = tmp_path / "corpus"
+    record_dir = _write_record(spool, "evt-arb", session_id="s1")
+    _write_wake_outcome(spool, "evt-arb", reason=reason)
+    event = import_spool_record(record_dir, corpus)
+    assert event.suppressed_reason == reason
+    meta = json.loads((event.record_dir / "record.json").read_text())
+    assert meta["suppressed_reason"] == reason
+    assert load_labeled_train_events(corpus) == []
+
+
+def test_import_ignores_non_arbitration_suppression(tmp_path: Path) -> None:
+    spool = tmp_path / "spool"
+    corpus = tmp_path / "corpus"
+    record_dir = _write_record(spool, "evt-muted", session_id="s1")
+    _write_wake_outcome(spool, "evt-muted", reason="muted")
+    event = import_spool_record(record_dir, corpus)
+    assert event.suppressed_reason is None
+    meta = json.loads((event.record_dir / "record.json").read_text())
+    assert "suppressed_reason" not in meta
+
+
+def test_reimport_stamps_late_arbitration_outcome(tmp_path: Path) -> None:
+    spool = tmp_path / "spool"
+    corpus = tmp_path / "corpus"
+    record_dir = _write_record(spool, "evt-late", session_id="s1")
+    first = import_spool_record(record_dir, corpus)
+    assert first.suppressed_reason is None
+    _write_wake_outcome(spool, "evt-late", reason="arbitration_lost")
+    second = import_spool_record(record_dir, corpus)
+    assert second.suppressed_reason == "arbitration_lost"
+    assert second.label is None
+    set_event_label(corpus, "evt-late", "negative")
+    assert load_labeled_train_events(corpus)[0].event_id == "evt-late"
+
+
+def test_unlabelled_suppressed_import_is_not_a_train_label(tmp_path: Path) -> None:
+    spool = tmp_path / "spool"
+    corpus = tmp_path / "corpus"
+    record_dir = _write_record(spool, "evt-sup", session_id="s1")
+    _write_wake_outcome(spool, "evt-sup", reason="arbitration_lost")
+    import_spool_record(record_dir, corpus)
+    meta_path = corpus / "events" / "evt-sup" / "record.json"
+    meta = json.loads(meta_path.read_text())
+    meta["label"] = "negative"
+    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    assert load_labeled_train_events(corpus) == []
