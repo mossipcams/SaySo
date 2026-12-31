@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.29.0](https://github.com/mossipcams/SaySo/compare/1.28.0...1.29.0) (2026-12-31)
+
+
+### Features
+
+* **satellite:** add Kiosk-compatible wake word arbitration ([f801060](https://github.com/mossipcams/SaySo/commit/f801060a2f820518477d3075b6d4785f94d0229e))
+
 ## [1.28.0](https://github.com/mossipcams/SaySo/compare/1.27.0...1.28.0) (2026-12-30)
 
 
